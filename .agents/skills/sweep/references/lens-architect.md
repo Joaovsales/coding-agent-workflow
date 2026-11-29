@@ -9,8 +9,8 @@ review, widened to the tree, and the bar to file is a quoted line.
 1. **Tree review.** Invoke `/software-design-expert-review --scope tree` — every
    source file, excluding tests and vendored paths, batched by directory. When
    dispatch is unavailable the review runs inline and reports
-   `single batch — no promotion available`; the sweep carries that statement into
-   the record's *Independence* section.
+   `inline — <reason>`; the sweep carries that statement into the record's
+   *Independence* section.
 2. **Every `MUST-FIX` and `SHOULD-FIX`** finding is a candidate. `NITPICK` is
    read and dropped — it is never filed.
 3. Directories the review did not reach (batch budget spent, unreadable source)

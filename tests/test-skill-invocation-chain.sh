@@ -38,11 +38,13 @@ for tree in $TREES; do
     "Chain: $tree/build invokes /quality-gate"
 done
 
-# ── /build -> software-design-expert-review (quality-gate Phase 3) ────────────
+# ── /quality-gate -> code-reviewer, critic (Phases 1 and 3, #507) ─────────────
 for tree in $TREES; do
   f="$tree/skills/quality-gate/SKILL.md"
-  assert_file_contains "$f" "software-design-expert-review" \
-    "Chain: $tree/quality-gate dispatches software-design-expert-review"
+  assert_file_contains "$f" "subagent_type: code-reviewer" \
+    "Chain: $tree/quality-gate dispatches code-reviewer"
+  assert_file_contains "$f" "subagent_type: critic" \
+    "Chain: $tree/quality-gate dispatches the critic tie-break"
 done
 
 # ── /system-design-planning -> /grilling, /slice, plan_render.py, /build ─────

@@ -175,8 +175,8 @@ for tree in $TREES; do
   sder="$tree/skills/software-design-expert-review/SKILL.md"
   assert_file_contains "$sder" "--scope tree" \
     "AC6: $tree/software-design-expert-review documents --scope tree"
-  assert_prose_contains "$sder" "single batch — no promotion available" \
-    "AC6: $tree/software-design-expert-review reports the inline fallback as a single batch"
+  assert_prose_contains "$sder" "inline — <reason>" \
+    "AC6: $tree/software-design-expert-review reports the inline fallback with its reason"
 done
 
 # ============================================================================
