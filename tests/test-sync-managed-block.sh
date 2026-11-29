@@ -295,6 +295,10 @@ step66="$(awk '/^### Step 6\.6/ { p = 1; next } p && /^### / { exit } p' "$SYNC_
 assert_contains "$step66" '--target AGENTS.md --migrate .claude/project.md' "sync: Step 6.6 runs the script with --migrate"
 assert_contains "$step66" 'migration: nothing to move' "sync: Step 6.6 documents the re-run outcome"
 assert_contains "$step66" 'never runs this step' "sync: Step 6.6 says the CI mirror does not migrate (it never deletes)"
+step67="$(awk '/^### Step 6\.7/ { p = 1; next } p && /^### / { exit } p' "$SYNC_SKILL")"
+assert_contains "$step67" 'sync-workflow.yml' "sync: Step 6.7 targets the weekly caller"
+assert_contains "$step67" 'jplugin-agentic-development/.github/workflows/sync-template.yml@master' "sync: Step 6.7 names the current reusable path"
+assert_not_contains "$step67" 'git rm -f' "sync: Step 6.7 deletes only after asking"
 step3="$(awk '/^### Step 3 /{ p = 1; next } p && /^### / { exit } p' "$SYNC_SKILL")"
 assert_contains "$step3" '--migrate .claude/project.md --dry-run' "sync: the Step 3 preview shows the migration the user approves"
 

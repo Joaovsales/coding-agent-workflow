@@ -647,6 +647,25 @@ The CI mirror (`sync-template.yml`) never runs this step: it adds and
 overwrites but never deletes, and the migration ends in a delete. A project
 synced only by CI migrates on its first hand-run `/sync`.
 
+### Step 6.7 — Retire the Weekly Sync Caller
+
+Projects keep in sync by running `/sync` (the session banner reports drift), so the
+weekly CI caller that opened one sync PR per project is retired. A project that
+still has `.github/workflows/sync-workflow.yml` whose `uses:` names
+`sync-template.yml` is flagged here — callers written before the repository
+rename still name the old repository, a path GitHub no longer
+resolves for reusable workflows, so every weekly run ends `failure` with zero jobs.
+
+```bash
+grep -n 'uses:.*sync-template\.yml' .github/workflows/sync-workflow.yml 2>/dev/null
+```
+
+No match: nothing to do. On a match, show the line and ask before deleting
+`.github/workflows/sync-workflow.yml` (`git rm`); the delete joins the sync commit.
+A caller the user keeps must use
+`Joaovsales/jplugin-agentic-development/.github/workflows/sync-template.yml@master`.
+Never edit a caller that does not call `sync-template.yml`.
+
 ### Step 7 — Optional: Re-wire graphify
 
 Read the pinned version from the template source fetched in Step 2, rather than
