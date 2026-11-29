@@ -496,7 +496,8 @@ End your turn with this report populated from **real command output**:
 3. `ls specs/ | grep <feature>`
 4. `grep -cE '^\s*(- )?\[x\]' tasks/todo.md` vs `grep -cE '^\s*(- )?\[ \]' tasks/todo.md` —
    then confirm every `[x]` slice header has its `> Handover:` and an `> Outcome:` with `slice_result=True`
-5. `python3 .agents/skills/build/scripts/run_ledger.py record …` — the run's record, per `references/run-ledger.md`
+5. `python3 .agents/skills/build/scripts/run_ledger.py record …` — the run's record, per `references/run-ledger.md`.
+   One idempotent `record`: `/wrap-up-session` § *The Pull Request* re-runs it with `--pr`, from `--base "$(git merge-base <base-branch> HEAD)"` (§ *The base* there).
 
 ```
 ══════════════════════════════════════

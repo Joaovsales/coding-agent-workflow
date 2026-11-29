@@ -1,19 +1,53 @@
 # Run ledger — who records what
 
-Every build run and every review rework leaves one record,
+Every run that ships, build or not, leaves one record,
 `tasks/runs/<run-id>.json`, written only through
 `.agents/skills/build/scripts/run_ledger.py` (contract: `specs/run-ledger.md`).
 The records are committed with the run's other `tasks/` files. No record holds
 a total: `run_ledger.py stats` derives first-pass rate, attempts per merged PR
 and cost and tokens per merged PR from the files each time it runs.
 
+## The callers
+
+| Caller | When it runs | What it writes |
+|---|---|---|
+| `/build` § Phase 6 | a build run, once every slice has closed | the build's own facts: `--slice` repeats, `--model`, `--spec`, tokens and cost |
+| `/wrap-up-session` § *The Pull Request* | every session that reaches Ship, once the branch is pushed — the one step all fourteen lanes run | the same run again, adding `--pr`; the only record a lane that never ran `/build` gets |
+| `/receive-review` | a reviewer asks for changes on an open PR | the parent `changes_requested`, then a rework run with `--parent` |
+| the merge or the close | whoever merges or closes the PR | `decide --result merged` or `--result closed`: the human result |
+
+The two recording callers write the **same** run through the same idempotent
+`record`. The run id follows from the branch and the base (§ *The base*), so the
+second call rewrites the file instead of adding a run — recording is additive,
+not cumulative.
+
+## The base — stated here, once, and used verbatim by both recording callers
+
+```bash
+--base "$(git merge-base <base-branch> HEAD)"
+```
+
+`<base-branch>` is the first of `origin/main`, `origin/master`, `origin/develop`
+that resolves, else the same three names locally, else `origin/HEAD` — the
+`<base-branch>` `/wrap-up-session` § *No-change exit* resolves. The result is the
+commit the branch forked from, so it is stable for the whole run: `/build` §
+Phase 6 and `/wrap-up-session` both pass this exact
+expression, and neither derives the base any other way.
+
+**The build's Pre-Flight base SHA is not this base.** `/build` records
+`git rev-parse HEAD` at Pre-Flight as the before-picture for the affected-test
+command; on a branch that already carried commits that SHA is a later commit
+than the fork point, so using it here would mint a second run id for the same
+work and double `runs`, `prs` and every attempt count. The run's base is the
+fork point, above, at both call sites.
+
 ## `/build` Phase 6 — the build run
 
-Once every slice has closed, record the run against the build's base SHA:
+Once every slice has closed, record the run against the base from § *The base*:
 
 ```bash
 python3 .agents/skills/build/scripts/run_ledger.py record --branch "$(git branch --show-current)" \
-  --base <base sha> --spec specs/<feature>.md [--pr <n>] \
+  --base "$(git merge-base <base-branch> HEAD)" --spec specs/<feature>.md [--pr <n>] \
   --model planner=<model> --model builder=<model> --model reviewer=<model> \
   --slice "<n> attempts=<k> <Outcome line>" ... [--tokens <n>] [--cost <usd>] [--parent <run-id>]
 ```
@@ -21,16 +55,42 @@ python3 .agents/skills/build/scripts/run_ledger.py record --branch "$(git branch
 - `--slice` repeats once per slice: its number, the dispatches it took
   (`attempts`, the first counts as 1), then its `> Outcome:` line without the
   `> Outcome: ` prefix. A label that does not follow from its results is refused.
+  A run with no slices is valid and counted — `--slice` is optional, `slices` is
+  simply empty (§ *`/wrap-up-session`*).
 - `--model` names the model each tier actually ran on.
 - `--tokens` and `--cost` are passed only when the harness reported them.
   Left out, the record stores `unknown`, never 0, and `stats` shows any
   merged PR missing them as `unknown`.
 - The run id defaults to `<branch slug>-<base sha, 12 chars>`, so running the
-  same `record` again rewrites the same file and changes no count. Pass
-  `--pr` once the pull request exists (`/wrap-up-session` may re-run the same
-  call with it).
+  same `record` again rewrites the same file and changes no count. Phase 6 has
+  no `--pr` to pass: `/wrap-up-session` re-runs the same call
+  with it once the pull request exists.
 - On a `routine/fix/` branch that retries an earlier fix, pass
   `--parent <run-id>` of the earlier run (`run_ledger.py last --branch <its branch>`).
+
+## `/wrap-up-session` — every run, build or not
+
+`/build` § Phase 6 is reached by six of the fourteen lanes. `fix` — the most
+frequently selected consumer lane — is `/debug` → `/quality-gate` →
+`/wrap-up-session` with no build anywhere, and the producer routines never build
+either. So `/wrap-up-session` records the run too, after the
+pull request exists, with the same `record`:
+
+```bash
+python3 .agents/skills/build/scripts/run_ledger.py record --branch "$(git branch --show-current)" \
+  --base "$(git merge-base <base-branch> HEAD)" [--pr <n>] [--spec <path>]
+```
+
+- **No `--slice`.** A run with an empty `slices` list is valid and counted; a
+  fix has no slices. The slices belong to the build that produced them, and
+  repeating `--slice` here would overwrite them.
+- Every option left out keeps the value the earlier call stored, which is what
+  makes this call additive: Phase 6's slices, models, tokens and cost survive
+  it, and wrap-up contributes the `--pr` the build could not know.
+- `--pr <n>` once the pull request exists. A pushed branch whose `pr:` failed
+  still records, without it.
+- Pass `--spec` only when the session has a spec and no earlier record carries
+  it.
 
 ## `/receive-review` — a rework run
 
@@ -55,7 +115,9 @@ lock as `record` and `decide` and refuses a malformed stored record; a
 
 Whoever merges or closes the PR — the owner, or the job that performs the
 merge, next to its `task-registry closes` call — records the decision on the
-branch's latest run:
+branch's latest run. Automating this step is #457 and is not part of the
+recording change above; until it lands, a run reaches its totals only when this
+`decide` runs (§ *A record is not a rate*):
 
 ```bash
 run="$(python3 .agents/skills/build/scripts/run_ledger.py last --branch <branch>)"
@@ -72,6 +134,23 @@ replacement: `flock` on Unix, a one-byte `msvcrt` lock on Windows. A writer
 waits at most 10 seconds, then refuses with the lock path. The OS releases
 locks when a process exits, so a crashed writer leaves no stale ownership;
 the ignored `.lock` files stay in place so waiters keep using the same file.
+
+## A record is not a rate
+
+Recording makes the run exist; it does not make a total known. With one record
+and **no** `decide`, `stats` prints:
+
+```
+run-ledger: runs=1 prs=1 merged=0 closed=0 open=1
+run-ledger: first_pass_rate=unknown — no decided PRs
+run-ledger: attempts_per_merged_pr=unknown — no merged PRs
+```
+
+After `decide --result merged` the same ledger prints
+`first_pass_rate=1/1 (100%)` and `attempts_per_merged_pr=1.00`. So the first line
+counts the run and shows the PR as `open` while every rate stays `unknown` until
+the merge-time `decide` exists (#457). Recording the run is what makes that
+number possible later; it never invents one now.
 
 ## Reading the ledger
 

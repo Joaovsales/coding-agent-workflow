@@ -1301,6 +1301,47 @@ for token in 'run_ledger.py record --branch' '--slice "<n> attempts=<k> <Outcome
              'a final human decision is never overwritten' 'never 0' 'run_ledger.py stats'; do
   assert_file_contains .agents/skills/build/references/run-ledger.md "$token" "run ledger: the reference contains '$token'"
 done
+# #504: Phase 6 was the only writer and the fix lane plus every producer routine
+# never reach it, so a repository could open pull requests forever with an empty
+# ledger. /wrap-up-session -- the one step every lane runs -- records the run too,
+# adding the --pr the build could not know, and both call sites take the base
+# from one stated derivation: derived twice, it mints a second run id for the
+# same work and doubles every count. Totals staying unknown until #457's
+# merge-time decide is the fact the docs must keep saying, not one they may
+# paper over.
+RD_REF=.agents/skills/build/references/run-ledger.md
+WRAP_SKILL=.agents/skills/wrap-up-session/SKILL.md
+BASE_DERIVATION='--base "$(git merge-base <base-branch> HEAD)"'
+assert_file_contains "$WRAP_SKILL" 'run_ledger.py record --branch' \
+  "run ledger: /wrap-up-session records the run"
+for token in "$BASE_DERIVATION" 'no `--slice`' 'references/run-ledger.md' '#457'; do
+  assert_file_contains "$WRAP_SKILL" "$token" "run ledger: /wrap-up-session contains '$token'"
+done
+assert_eq "1" "$(grep -c '^## The base' "$RD_REF" | tr -d ' ')" \
+  "run ledger: the base derivation is stated in exactly one section"
+assert_contains "$PHASE6" "$BASE_DERIVATION" \
+  "run ledger: /build Phase 6 passes the one stated base derivation"
+assert_file_contains "$RD_REF" "$BASE_DERIVATION" \
+  "run ledger: the reference carries the derivation it states"
+assert_file_contains .agents/skills/build/references/candidates.md "$BASE_DERIVATION" \
+  "run ledger: candidates.py rank writes into the same run, from the same base"
+assert_false "run ledger: the reference no longer describes the base as an unnamed '<base sha>'" \
+  -- grep -qF -- '--base <build base sha>' "$RD_REF" .agents/skills/build/references/candidates.md
+for token in 'no slices is valid' '#457'; do
+  assert_file_contains "$RD_REF" "$token" "run ledger: the reference contains '$token'"
+done
+assert_contains "$(section_body "$RD_REF" '## `/wrap-up-session` —' '^## ')" 'A run with an empty `slices` list is valid' \
+  "run ledger: the reference states a slice-less run is valid and counted"
+SUPERSEDED="$(flatten "$WRAP_SKILL")"
+assert_precedes "$SUPERSEDED" '### The Pull Request' 'Then record the run' \
+  "run ledger: the record runs after the PR exists, which is where --pr comes from"
+assert_precedes "$SUPERSEDED" 'Then record the run' '### Worktree integration' \
+  "run ledger: the record runs before worktree integration's stop"
+# The step lives inside the PR section, not in a section of its own: the SKILL.md
+# line budget (specs/wrap-up-phases.md AC1) keeps the command here and the
+# derivation in the reference.
+assert_false "run ledger: /wrap-up-session adds no section for the record, keeping its line budget" \
+  -- grep -qE '^### The run record' "$WRAP_SKILL"
 # --- candidates: an opted-in slice runs N Builders (specs/parallel-candidates.md AC5) ---
 # /build names the opt-in line and the open -> dispatch -> rank flow with
 # discard on a stop; the references document the commands and the ledger field.
