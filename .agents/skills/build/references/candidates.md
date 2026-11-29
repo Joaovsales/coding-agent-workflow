@@ -37,7 +37,7 @@ inside `<path>`". Builders run in parallel; none runs the affected tests.
 
 ```bash
 python3 .agents/skills/build/scripts/candidates.py rank --spec <spec> --slice <n> \
-  --branch "$(git branch --show-current)" --base <build base sha> \
+  --branch "$(git branch --show-current)" --base "$(git merge-base <base-branch> HEAD)" \
   --agent c1=<true|false|unknown> ... -- <affected-test command>
 ```
 
