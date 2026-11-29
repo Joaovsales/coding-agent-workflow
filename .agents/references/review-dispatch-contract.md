@@ -12,8 +12,18 @@ reviewing what the code *is* against nothing but its own priors about what code
 should be.
 
 This contract governs what crosses a **dispatch boundary**. An inline run already
-holds all of it in context; *Dispatch Disclosure* governs what its agreement is
-worth.
+holds all of it in context, and holds the builder's priors with it: `/quality-gate`
+records an inline review as such, and its receipt needs the owner's approval.
+
+## Fresh context, never a fork
+
+**A fork is never a reviewer.** A forked context inherits the builder's
+conversation — its reasoning, its dead ends, its account of why the code is right
+— which is the prior every item below is chosen to keep out. Dispatch each
+reviewer as a named persona in a fresh context. `/quality-gate` proves it: every
+reviewer prompt carries the branch's `review-nonce:`, the builder holds a canary
+that never enters a prompt, and `receipt.py write` refuses a transcript that lacks
+the nonce or carries the canary, or a pass whose `agent` is `fork`.
 
 Every dispatch of `code-reviewer`, `critic`, `security-reviewer`,
 `software-design-expert-review`, or the `test-engineer` Review job must carry all seven
@@ -68,8 +78,8 @@ reviewer denied them reviews against its own assumptions instead.
 **Withhold conclusions** — the builder's account of why the code is correct, and
 any other reviewer's findings. These are judgements about whether the ask was met,
 and that judgement is the reviewer's own product. Passing them would import
-exactly those priors that *Independence Accounting* keeps out, and the promotion
-rule would then count a downstream echo as an independent witness.
+exactly those priors the fresh context exists to keep out, and the reviewer would
+return the builder's verdict as its own.
 
 The split is imperfect in one direction worth naming. A spec written by the builder
 argues for its own design, and an AC list encodes what the builder decided "done"
@@ -78,11 +88,8 @@ state (item 2), and treat the spec's rationale as a **claim to be tested**, not 
 evidence. A reviewer that finds the spec's argument unsound should say so; that is
 a finding, not a scope violation.
 
-**A shared payload narrows independence to the reading, not the framing.** Four
-passes handed identical intent share a frame by construction, which is exactly the
-property *Independence Accounting* discounts. Their agreement still promotes,
-because each read the diff separately — but a finding that merely restates
-something the payload told all four is not corroboration, and must not be promoted
-on that basis.
+**A shared payload shares the framing.** Two passes handed identical intent share
+a frame by construction, so their agreement is not evidence: a finding both report
+is one finding, at the anchor its own evidence earns.
 
 The split is why this contract does not simply forward the whole build trace.

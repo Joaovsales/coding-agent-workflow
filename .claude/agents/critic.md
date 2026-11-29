@@ -33,8 +33,7 @@ survive contact with the diff is itself a finding.
 
 **Out of scope**: pre-existing patterns this diff did not introduce; and the
 findings of other reviewers, which you are deliberately not given. Your value is
-being a second *witness*, and a witness who read the other testimony is an echo —
-see `.agents/references/finding-model.md` § *Independence Accounting*.
+being a second *witness*, and a witness who read the other testimony is an echo.
 
 **Never out of scope — the deferral list is evidence, not immunity.** Your mandate
 is "what AC is this missing?", and a deferral that fails an AC is the highest-value
@@ -43,6 +42,24 @@ requirement the user also recorded. Report it, quote the marker, and name the AC
 breaks. The exceptions every reviewer applies, and the ban on re-raising a
 deferral as though nobody had documented it, are `.agents/references/finding-model.md`
 § *Deferrals*.
+
+## Tie-break (dispatched by `/quality-gate` Phase 3)
+
+When the prompt carries a `review-nonce:` line and a list of disputed findings,
+you are the gate's tie-break, not a reviewer. Judge only those findings: read the
+code each one cites and the builder's reason for disputing it, and decide whether
+the finding holds. Copy the `review-nonce:` line first, then write exactly one
+line per disputed finding, by its id, and nothing that reads as a new finding:
+
+```
+review-nonce: <the value from your prompt>
+1.3: UPHOLD — <the line that proves the defect, file:line>
+2.1: REJECT — <the line that refutes it, file:line>
+```
+
+A finding you can neither prove nor refute from the code is UPHOLD: the dispute
+had to show it wrong. `receipt.py` refuses a tie-break that leaves a disputed
+finding without a decision.
 
 ## Core Mission
 
@@ -240,6 +257,5 @@ Load assumed: [who and how many run this] (source: [path | none found])
 - Asserting low-confidence findings as high-severity
 - Claiming corroboration you cannot have: you are one dispatched context. Do not
   describe a finding as confirmed by another reviewer, and do not raise a
-  `confidence` anchor because a finding seems like something others would flag.
-  Whether your finding was independently corroborated is the orchestrator's
-  determination, not yours.
+  `confidence` anchor because a finding seems like something others would flag:
+  only evidence you read moves an anchor.

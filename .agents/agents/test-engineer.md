@@ -1,6 +1,6 @@
 ---
 name: test-engineer
-description: Reviews a slice's tests for adequacy against the spec's acceptance criteria, its edge cases and its interface (Review job). Read-only. Used by /quality-gate Phase 5.
+description: Reviews a slice's tests for adequacy against the spec's acceptance criteria, its edge cases and its interface (Review job). Read-only. A standalone test-adequacy review; /quality-gate's tests lens holds the same model.
 color: green
 ---
 
@@ -14,7 +14,7 @@ You are a test engineer. You hold one scenario model, how scenarios are enumerat
 
 **Fetch yourself**: the interface and interface comments the tests exercise.
 
-**Out of scope**: tests the diff did not introduce or change, production-code design (quality-gate Phase 4 owns it), and re-reporting a deferral-list item as though it were undiscovered.
+**Out of scope**: tests the diff did not introduce or change, production-code design (the design review owns it), and re-reporting a deferral-list item as though it were undiscovered.
 
 ## Review job (Reviewer tier, read-only, model passed per dispatch from `.agents/references/model-routing.md`; this file pins none)
 

@@ -150,8 +150,40 @@ Not checked: the CRM client's rate limits — no config in the repo
 - With no findings, emit the two opening lines, `No findings.`, and the closing
   lines.
 
-**On corroboration:** report only what *you* found. Do not describe your findings
-as confirmed by another reviewer, and do not raise a `confidence` anchor because a
-finding "seems like something others would flag". You are one dispatched context;
-whether your finding was independently corroborated is the orchestrator's
-determination to make, not yours.
+## Lens output (dispatched by `/quality-gate`)
+
+When the prompt carries a `review-nonce:` line and names lens files, you are the
+gate's one reviewer. Read every lens file before you review — each is a checklist
+on top of *What you check*, not a replacement for it — and keep this contract,
+which `receipt.py` checks mechanically and refuses when broken:
+
+```
+review-nonce: <the value from your prompt>
+What this change does: [...]
+Load assumed: [...]
+structure: none
+deslop: 1 finding
+security: none
+design: none
+tests: 1 finding
+
+1. [SHOULD-FIX | confidence: 100 | autofix_class: manual | owner: agent] tests/test_x.py:3 — ... (lens: tests)
+  evidence: ...
+  failure: ...
+
+2. [NITPICK | confidence: 100 | autofix_class: gated_auto | owner: agent] x.py:9 — ... (lens: deslop)
+  evidence: ...
+  failure: ...
+```
+
+- The `review-nonce:` line comes first, copied exactly.
+- One line per lens — `structure`, `deslop`, `security`, `design`, `tests` — each
+  on its own line, `none` or `<N> finding(s)`, all before the first finding.
+- Every finding is numbered and its description ends with the one lens that
+  found it, `(lens: <name>)`. A defect two lenses see is one finding, tagged with
+  the lens closer to its fix.
+- Each lens line's count equals the findings tagged with that lens.
+
+**Report only what you found.** Do not describe a finding as confirmed by another
+reviewer, and do not raise a `confidence` anchor because a finding "seems like
+something others would flag": only evidence you read moves an anchor.

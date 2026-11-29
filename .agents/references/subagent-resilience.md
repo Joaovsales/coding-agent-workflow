@@ -201,10 +201,10 @@ the same way, so wait for the reset or change provider.
 ### A phase that dispatches is not impossible to a worker
 
 A worker cannot dispatch sub-agents, so any skill phase that dispatches one looks impossible to it,
-and it declines the phase. Run the phase inline instead. `/quality-gate` Phase 4 supports an
-`inline` mode (§ *Dispatch Disclosure*) that forfeits only the confidence promotion: the worker
-runs it inline and discloses the lost corroboration rather than declining. Four gates were declined
-for this reason, and all four succeeded once run inline.
+and it declines the phase. Run the phase inline instead. `/quality-gate` Phase 1 supports an
+`inline` review (§ *1.5 Inline review*): the worker runs it inline, records the reason, and the
+receipt waits at HOLD for the owner's approval rather than the gate being declined. Four gates were
+declined for this reason, and all four succeeded once run inline.
 
 ---
 
@@ -272,5 +272,5 @@ Before dispatching any sub-agent:
 - [ ] Monitor watches progress (results landed, retries started), not file activity
 - [ ] Fallback path reports what was dropped instead of failing silently
 - [ ] Worker brief contains no long-running job (full suite, model download, slow check): the orchestrator runs it and puts the decided verdict in the brief
-- [ ] Worker brief names `inline` for every phase it would otherwise dispatch, with the lost-corroboration disclosure (`/quality-gate` Phase 4)
+- [ ] Worker brief names `inline` for every phase it would otherwise dispatch, with its reason (`/quality-gate` Phase 1: the receipt then needs the owner's approval)
 - [ ] Stall triage decided before dispatch: no first turn → fresh dispatch; provider usage-limit stop → wait for the reset or change provider; neither is messaged or retried as-is

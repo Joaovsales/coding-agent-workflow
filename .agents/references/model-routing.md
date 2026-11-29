@@ -119,13 +119,13 @@ Canonical persona definitions live in `.agents/agents/` (model-agnostic — neve
 | `backend-developer` | `sonnet` | APIs, databases, auth, performance, security |
 | `frontend-developer` | `sonnet` | React/Vue/Angular components, responsive UI |
 | `frontend-design-validator` | `sonnet` | Validate UI against design specs |
-| `code-reviewer` | *ceiling* | Post-implementation quality review |
+| `code-reviewer` | *ceiling* | Post-implementation quality review; `/quality-gate`'s one fresh-context reviewer |
 | `code-debugger` | `sonnet` | Debugging failing tests and runtime errors |
 | `security-reviewer` | *ceiling* | OWASP checks, auth flows, injection vectors |
 | `critic` | *ceiling (planner floor)* | Adversarial quality gate for plans, code, specs |
 | `context-document-optimizer` | `sonnet` | Compress large docs for token efficiency |
-| `software-design-expert-review` | *ceiling* | Read-only APOSD design audit — depth, leakage, error design (dispatched by `/quality-gate`) |
-| `test-engineer` | Reviewer, model passed per dispatch | Read-only test adequacy review against the spec's acceptance criteria and the interface (Review job, dispatched by `/quality-gate`) |
+| `software-design-expert-review` | *ceiling* | Read-only APOSD design audit — depth, leakage, error design (`/software-design-expert-review`, `/sweep`) |
+| `test-engineer` | Reviewer, model passed per dispatch | Read-only test adequacy review against the spec's acceptance criteria and the interface (Review job, a standalone review; `/quality-gate`'s tests lens holds the same model) |
 
 **Rule**: One focused task per subagent. Resolve each agent's model through the
 tier in *Tiers* above — on Claude Code pass `model` explicitly for the

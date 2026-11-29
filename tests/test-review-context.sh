@@ -61,8 +61,8 @@ assert_prose_contains .agents/references/review-dispatch-contract.md 'distinguis
 
 # --- 3. Intent is shared; conclusions are not --------------------------------
 # The load-bearing half. Sharing the builder's reasoning would import the priors
-# that Independence Accounting exists to keep out, and the promotion rule would
-# then count an echo as a witness. The needles name the *reason*, not the slogan:
+# the fresh context exists to keep out, and the reviewer would return the
+# builder's verdict as its own. The needles name the *reason*, not the slogan:
 # a section that says "share intent" without saying why is one edit from being
 # widened to "share everything".
 assert_prose_contains .agents/references/review-dispatch-contract.md '**Share intent** — spec, acceptance criteria' \
@@ -87,18 +87,18 @@ assert_prose_contains .agents/references/finding-model.md 'promote to `100` with
 assert_prose_contains .agents/references/finding-model.md 'must say what stopped the check' \
   "ReviewContext: a finding held at 75 states why it could not be verified"
 
-# --- 5. Verification-promotion is not agreement-promotion ---------------------
-# Conflating them breaks the gate in whichever direction the reader guesses:
-# either Independence Accounting forbids a legitimate one-context verification, or
-# "I verified it" licenses promoting on agreement. Both were reachable from the
-# text before this rule existed, so the distinction is pinned, not implied.
-assert_prose_contains .agents/references/finding-model.md 'agreement-promotion, and *Independence Accounting*
-does not constrain it' \
-  "ReviewContext: finding-model.md separates the two promotion mechanisms"
+# --- 5. Verification is the only promotion (#507) --------------------------
+# Agreement promotion is gone: two passes over one diff merge into one finding at
+# the anchor its evidence earns. Verification still promotes, on evidence, in one
+# context.
+assert_prose_contains .agents/references/finding-model.md 'Verification is the only promotion' \
+  "ReviewContext: finding-model.md makes verification the only promotion"
 assert_prose_contains .agents/references/finding-model.md 'promotes on *evidence*' \
   "ReviewContext: verification promotes on evidence, so one context suffices"
-assert_prose_contains .agents/references/finding-model.md 'promotes on *witnesses*' \
-  "ReviewContext: agreement promotes on witnesses, which is what needs independence"
+assert_prose_contains .agents/references/finding-model.md 'Agreement promotes nothing' \
+  "ReviewContext: agreement between reviewers promotes nothing"
+assert_prose_contains .agents/references/review-dispatch-contract.md 'A fork is never a reviewer' \
+  "ReviewContext: the contract forbids forks as reviewers"
 
 # --- 6. Every dispatch site cites the contract and its empty markers ----------
 # Pinned per tree, not once: the `.agents` -> `.claude` copy is a plain `cp`, and

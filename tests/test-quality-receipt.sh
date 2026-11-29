@@ -120,9 +120,48 @@ printf '\n--- write ---\n'
 REPO2="$(feature_repo)"
 GIT_COMMON_DIR_2="$(git -C "$REPO2" rev-parse --path-format=absolute --git-common-dir)"
 
-make_outcome() { # make_outcome <file> <tree> <must-fix?> <should-fix-count> <design-verdict> <tests-exit> <scope-json> <verdict-lie>
-  local file="$1" tree="$2" mustfix="$3" shouldfix="$4" design="$5" texit="$6" scope="$7" lie="$8"
-  local entries=() i=0 joined="" e
+# A reviewer's evidence, as a harness leaves it: the reply the gate saved
+# (output.md) and the reviewer's own transcript, whose first message is the
+# dispatch prompt carrying the review nonce. <extra> lands in the transcript
+# only -- the place an inherited builder context shows up.
+CLEAN_LENSES='structure: none
+deslop: none
+security: none
+design: none
+tests: none'
+make_evidence() { # make_evidence <dir> <nonce> <lens-and-findings-body> [extra transcript text]
+  mkdir -p "$1"
+  printf 'review-nonce: %s\n%s\n' "$2" "$3" > "$1/output.md"
+  "$PY" -c 'import json, sys
+print(json.dumps({"type": "user", "message": {"role": "user", "content": "Review this change. review-nonce: " + sys.argv[1]}}))
+if sys.argv[3]:
+    print(json.dumps({"type": "user", "message": {"role": "user", "content": sys.argv[3]}}))
+print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": open(sys.argv[2]).read()}]}}))' \
+    "$2" "$1/output.md" "${4:-}" > "$1/transcript.jsonl"
+}
+
+# mint_nonce <repo> — a fresh nonce pair for <repo>'s branch, into NONCE and CANARY.
+mint_nonce() {
+  local out
+  out="$(receipt_in "$1" nonce)" || exit 1
+  NONCE="$(printf '%s\n' "$out" | awk '/^review-nonce: /{print $2}')"
+  CANARY="$(printf '%s\n' "$out" | awk '/^builder-canary: /{print $2}')"
+  NONCE_REPO="$1"
+}
+
+# patch_outcome <in> <out> <python statements over o (the outcome) and r (its review)>
+patch_outcome() {
+  "$PY" -c 'import json, sys
+o = json.load(open(sys.argv[1])); r = o["review"]
+exec(sys.argv[3])
+json.dump(o, open(sys.argv[2], "w"), indent=1)' "$1" "$2" "$3"
+}
+
+# make_outcome writes an outcome for OUTCOME_REPO. <review> is GO for a dispatched
+# review with clean evidence, HOLD for an inline review.
+make_outcome() { # make_outcome <file> <tree> <must-fix?> <should-fix-count> <review> <tests-exit> <scope-json> <verdict-lie>
+  local file="$1" tree="$2" mustfix="$3" shouldfix="$4" review="$5" texit="$6" scope="$7" lie="$8"
+  local entries=() i=0 joined="" e ev review_json
   if [ "$mustfix" = "yes" ]; then
     entries+=('{"severity":"MUST-FIX","confidence":100,"autofix_class":"manual","owner":"human","location":"x.py:1","summary":"bad"}')
   fi
@@ -134,17 +173,19 @@ make_outcome() { # make_outcome <file> <tree> <must-fix?> <should-fix-count> <de
     [ -z "$e" ] && continue
     if [ -z "$joined" ]; then joined="$e"; else joined="$joined,$e"; fi
   done
+  [ "${NONCE_REPO:-}" = "$OUTCOME_REPO" ] || mint_nonce "$OUTCOME_REPO"
+  ev="$file.evidence"
+  make_evidence "$ev" "$NONCE" "$CLEAN_LENSES"
+  if [ "$review" = "HOLD" ]; then
+    review_json='{"dispatch": "inline", "reason": "no sub-agent dispatch in this harness", "passes": [{"agent": "inline", "output": "'"$ev/output.md"'"}]}'
+  else
+    review_json='{"dispatch": "dispatched", "passes": [{"agent": "code-reviewer", "dispatch_id": "agent-1", "transcript": "'"$ev/transcript.jsonl"'", "output": "'"$ev/output.md"'"}]}'
+  fi
   cat > "$file" <<EOF
 {
-  "reviewers": [
-    {"phase": 1, "lens": "simplify", "dispatch": "inline"},
-    {"phase": 2, "lens": "deslop", "dispatch": "inline"},
-    {"phase": 3, "lens": "security-scan", "dispatch": "inline"},
-    {"phase": 4, "lens": "software-design-expert-review", "dispatch": "dispatched", "verdict": "$design"}
-  ],
+  "review": $review_json,
   "unresolved": [$joined],
   "tests": {"command": "bash tests/run.sh", "exit": $texit, "tree": "$tree"},
-  "design_verdict": "$design",
   "scope": $scope
 EOF
   if [ -n "$lie" ]; then printf '  ,"verdict": "%s"\n' "$lie" >> "$file"; fi
@@ -155,6 +196,7 @@ FP_OUT="$(receipt_in "$REPO2" fingerprint --base main)"
 TREE2="$(fp_field 2 "$FP_OUT")"
 FP2="$(fp_field 3 "$FP_OUT")"
 STORE2="$GIT_COMMON_DIR_2/quality-receipts"
+OUTCOME_REPO="$REPO2"
 
 # --- valid GO --------------------------------------------------------------
 make_outcome "$BOX/outcome-go.json" "$TREE2" no 0 GO 0 '"full"' ""
@@ -162,81 +204,128 @@ run receipt_in "$REPO2" write --outcome "$BOX/outcome-go.json"
 OUT="$output"
 assert_exit 0 "write: a clean outcome exits 0"
 assert_contains "$OUT" "receipt: written ${FP2:0:8} verdict GO policy qg1-" "write: prints the written line with verdict GO"
-assert_file_contains "$STORE2/$FP2.json" "\"schema\": \"quality-receipt/1\"" "write: stores the schema field"
+assert_file_contains "$STORE2/$FP2.json" "\"schema\": \"quality-receipt/2\"" "write: stores the schema field"
 assert_file_contains "$STORE2/$FP2.json" "\"verdict\": \"GO\"" "write: stores the derived verdict"
 assert_file_contains "$STORE2/$FP2.json" "\"fingerprint\": \"$FP2\"" "write: stores its own fingerprint"
 BRANCH_SAN="$(git -C "$REPO2" rev-parse --abbrev-ref HEAD | tr '/' '-')"
 assert_file_exists "$STORE2/branch-$BRANCH_SAN.json" "write: stores the branch pointer"
 assert_file_contains "$STORE2/branch-$BRANCH_SAN.json" "\"fingerprint\": \"$FP2\"" "write: pointer names this fingerprint"
 
-# --- a phase-5 reviewer entry (the test-engineer Review job) is accepted and recorded
-awk '{ if ($0 ~ /"phase": 4/) { print $0 ","; print "    {\"phase\": 5, \"lens\": \"test-engineer\", \"dispatch\": \"dispatched\"}" } else print $0 }'   "$BOX/outcome-go.json" > "$BOX/outcome-phase5.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-phase5.json"
-assert_exit 0 "write: an outcome with a phase-5 reviewer entry is accepted"
-assert_file_contains "$STORE2/$FP2.json" "\"lens\": \"test-engineer\"" "write: the phase-5 test-engineer reviewer is recorded in the receipt"
-assert_file_contains ".agents/skills/quality-gate/scripts/receipt.py" "agents\", \"test-engineer.md\""   "write: POLICY_FILES includes the test-engineer persona"
+# --- review evidence: a dispatched review is accepted only with verifiable evidence
+# (specs/single-fresh-reviewer.md AC1, AC3, AC6)
+assert_file_contains "$STORE2/$FP2.json" "\"dispatch_id\": \"agent-1\"" "write: the receipt records the reviewer's dispatch id"
+assert_file_contains "$STORE2/$FP2.json" "\"output_sha256\": \"" "write: the receipt records the reviewer output's hash"
+assert_file_contains "$STORE2/$FP2.json" "\"transcript_sha256\": \"" "write: the receipt records the reviewer transcript's hash"
+assert_not_contains "$(cat "$STORE2/$FP2.json")" "\"reviewers\"" "write: the per-phase reviewers list is gone"
+assert_not_contains "$(cat "$STORE2/$FP2.json")" "design_verdict" "write: design_verdict is gone"
+assert_false "nonce: the review nonce and the builder canary differ" -- [ "$NONCE" = "$CANARY" ]
+assert_true "nonce: the review nonce is 32 hex characters" -- bash -c 'printf %s "$1" | grep -Eqx "[0-9a-f]{32}"' _ "$NONCE"
 
-# --- a required but undispatchable review is recorded as lost, and still validated
-# (specs/slice-three-outcomes.md AC3: a skip carries a reason, and "not checked"
-# is printed, never read as clean)
-sed 's/"dispatch": "dispatched"}$/"dispatch": "lost"}/' "$BOX/outcome-phase5.json" > "$BOX/outcome-lost-noreason.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-lost-noreason.json"
-assert_exit 2 "write: a lost reviewer entry with no reason is refused"
-assert_contains "$output" "reviewers[4].reason: required when dispatch is lost" "write: the no-reason refusal names the field"
-sed 's/"dispatch": "dispatched"}$/"dispatch": "lost", "reason": "   "}/' "$BOX/outcome-phase5.json" > "$BOX/outcome-lost-blank.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-lost-blank.json"
-assert_exit 2 "write: a lost reviewer entry with a blank reason is refused"
-sed 's/"dispatch": "dispatched"}$/"dispatch": "lost", "reason": "no Agent tool in this harness"}/' "$BOX/outcome-phase5.json" > "$BOX/outcome-lost.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-lost.json"
-assert_exit 0 "write: a reviewer entry with dispatch lost and a reason is accepted"
-assert_file_contains "$STORE2/$FP2.json" "\"dispatch\": \"lost\"" "write: the lost dispatch is carried in the receipt"
-assert_file_contains "$STORE2/$FP2.json" "\"reason\": \"no Agent tool in this harness\"" "write: the lost reason is carried in the receipt"
-assert_contains "$output" "receipt: not checked phase 5 test-engineer — no Agent tool in this harness" \
-  "write: a lost review prints a not-checked line with its reason"
+refuse_review() { # refuse_review <name> <python patch> <expected stderr> <label>
+  patch_outcome "$BOX/outcome-go.json" "$BOX/outcome-$1.json" "$2"
+  run receipt_in "$REPO2" write --outcome "$BOX/outcome-$1.json"
+  assert_exit 2 "write: $4 is refused"
+  assert_contains "$output" "$3" "write: the refusal for $4 names its reason"
+}
+refuse_review fork 'r["passes"][0]["agent"] = "fork"' "fork" "a fork as reviewer"
+refuse_review noid 'r["passes"][0]["dispatch_id"] = ""' "dispatch_id" "a review with no dispatch id"
+refuse_review notranscript 'r["passes"][0]["transcript"] = r["passes"][0]["transcript"] + ".missing"' "transcript" "a review whose transcript does not exist"
+refuse_review three 'r["passes"] = r["passes"] * 3' "passes" "three review passes"
+refuse_review nodispatch 'r["dispatch"] = "lost"' "review.dispatch" "an unknown dispatch value"
+
+make_evidence "$BOX/ev-nononce" "0000" "$CLEAN_LENSES"
+refuse_review nononce 'r["passes"][0]["transcript"] = "'"$BOX/ev-nononce/transcript.jsonl"'"' "nonce" "a transcript without this gate's nonce"
+
+make_evidence "$BOX/ev-canary" "$NONCE" "$CLEAN_LENSES" "earlier builder turn: builder-canary: $CANARY"
+refuse_review canary 'r["passes"][0]["transcript"] = "'"$BOX/ev-canary/transcript.jsonl"'"' "builder canary" "a transcript that inherited the builder's context"
+
+evidence_case() { # evidence_case <name> <body> — evidence whose output and transcript carry <body>
+  make_evidence "$BOX/ev-$1" "$NONCE" "$2"
+  patch_outcome "$BOX/outcome-go.json" "$BOX/outcome-$1.json" \
+    'r["passes"][0]["transcript"] = "'"$BOX/ev-$1/transcript.jsonl"'"; r["passes"][0]["output"] = "'"$BOX/ev-$1/output.md"'"'
+}
+FINDING='[SHOULD-FIX | confidence: 75 | autofix_class: manual | owner: agent] x.py:2 — minor'
+evidence_case collapsed 'structure: none | deslop: none | security: none | design: none | tests: none'
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-collapsed.json"
+assert_exit 2 "write: lens lines collapsed onto one line are refused"
+assert_contains "$output" "missing lens line: deslop" "write: the collapsed-lens refusal names the first missing lens"
+
+evidence_case unnumbered "$(printf 'structure: 1 finding\ndeslop: none\nsecurity: none\ndesign: none\ntests: none\n%s (lens: structure)' "$FINDING")"
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-unnumbered.json"
+assert_exit 2 "write: a finding without a number is refused"
+assert_contains "$output" "not numbered" "write: the unnumbered refusal says so"
+
+evidence_case untagged "$(printf 'structure: 1 finding\ndeslop: none\nsecurity: none\ndesign: none\ntests: none\n1. %s' "$FINDING")"
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-untagged.json"
+assert_exit 2 "write: a finding without a lens tag is refused"
+assert_contains "$output" "(lens: <name>)" "write: the untagged refusal names the tag it wants"
+
+evidence_case miscount "$(printf 'structure: none\ndeslop: none\nsecurity: none\ndesign: none\ntests: none\n1. %s (lens: structure)' "$FINDING")"
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-miscount.json"
+assert_exit 2 "write: a lens line whose count differs from its tagged findings is refused"
+assert_contains "$output" "structure: the lens line says 0" "write: the miscount refusal names the lens and both counts"
+
+evidence_case onefinding "$(printf 'structure: 1 finding\ndeslop: none\nsecurity: none\ndesign: none\ntests: none\n1. %s (lens: structure)\n  failure: y' "$FINDING")"
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-onefinding.json"
+assert_exit 0 "write: a review with one numbered, lens-tagged finding is accepted"
+assert_file_contains "$STORE2/$FP2.json" "\"structure\": 1" "write: the receipt records the per-lens counts"
+
+evidence_case bold "$(printf -- '- **structure:** none\n**deslop:** none\n**security:** none\n**design:** none\n**tests:** none')"
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-bold.json"
+assert_exit 0 "write: lens lines in markdown bold or list markup are still lens lines"
+
+patch_outcome "$BOX/outcome-go.json" "$BOX/outcome-twopass.json" \
+  'p = dict(r["passes"][0]); p["dispatch_id"] = "agent-2"; r["passes"].append(p)'
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-twopass.json"
+assert_exit 0 "write: a second independent pass (the depth knob) is accepted"
+assert_file_contains "$STORE2/$FP2.json" "\"dispatch_id\": \"agent-2\"" "write: the second pass is recorded"
+
+# --- tie-break: disputes only, every dispute decided, a rejected finding gone (AC4)
+evidence_case twofindings "$(printf 'structure: 1 finding\ndeslop: none\nsecurity: none\ndesign: none\ntests: 1 finding\n1. %s (lens: structure)\n2. %s (lens: tests)' "$FINDING" "$FINDING")"
+cp "$BOX/outcome-twofindings.json" "$BOX/outcome-go.json.disputable"
+make_evidence "$BOX/ev-tiebreak" "$NONCE" "1.1: REJECT — the guard exists at x.py:9"
+TB='{"agent": "critic", "dispatch_id": "agent-9", "transcript": "'"$BOX/ev-tiebreak/transcript.jsonl"'", "output": "'"$BOX/ev-tiebreak/output.md"'"}'
+refuse_disputable() { # as refuse_review, over the two-finding review
+  patch_outcome "$BOX/outcome-go.json.disputable" "$BOX/outcome-$1.json" "$2"
+  run receipt_in "$REPO2" write --outcome "$BOX/outcome-$1.json"
+  assert_exit 2 "write: $4 is refused"
+  assert_contains "$output" "$3" "write: the refusal for $4 names its reason"
+}
+refuse_disputable unknownfinding 'r["disputes"] = [{"finding": "1.7", "reason": "x"}]; r["tiebreak"] = '"$TB" \
+  "1.7 is no reported finding" "a dispute naming no reported finding"
+refuse_disputable notiebreak 'r["disputes"] = [{"finding": "1.1", "reason": "the guard exists"}]' "tiebreak" "a dispute with no tie-break"
+refuse_disputable tiebreakfork 'r["disputes"] = [{"finding": "1.1", "reason": "x"}]; r["tiebreak"] = '"$TB"'; r["tiebreak"]["agent"] = "fork"' \
+  "fork" "a forked tie-break"
+refuse_disputable undecided 'r["disputes"] = [{"finding": "1.1", "reason": "x"}, {"finding": "1.2", "reason": "y"}]; r["tiebreak"] = '"$TB" \
+  "1.2" "a tie-break that leaves a dispute undecided"
+refuse_disputable rejectedkept 'r["disputes"] = [{"finding": "1.1", "reason": "x"}]; r["tiebreak"] = '"$TB"'; o["unresolved"] = [{"id": "1.1", "severity": "SHOULD-FIX", "confidence": 75, "autofix_class": "manual", "owner": "agent", "location": "x.py:2", "summary": "minor"}]' \
+  "rejected by the tie-break" "a rejected finding left in unresolved"
+patch_outcome "$BOX/outcome-go.json.disputable" "$BOX/outcome-decided.json" 'r["disputes"] = [{"finding": "1.1", "reason": "the guard exists"}]; r["tiebreak"] = '"$TB"
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-decided.json"
+assert_exit 0 "write: a dispute the tie-break decided is accepted"
+assert_file_contains "$STORE2/$FP2.json" "\"decision\": \"REJECT\"" "write: the tie-break decision is recorded per dispute"
+
+# --- inline review: allowed, but only an owner's approval makes it valid (AC2)
+refuse_review inlinenoreason 'r["dispatch"] = "inline"; r["passes"] = [{"agent": "inline", "output": r["passes"][0]["output"]}]' \
+  "review.reason" "an inline review with no reason"
+make_outcome "$BOX/outcome-inline.json" "$TREE2" no 0 HOLD 0 '"full"' ""
+run receipt_in "$REPO2" write --outcome "$BOX/outcome-inline.json"
+assert_exit 0 "write: an inline review with a reason is written"
+assert_contains "$output" "verdict HOLD" "write: an otherwise clean inline review derives HOLD"
+assert_contains "$output" "receipt: inline review — no sub-agent dispatch in this harness" "write: an inline review is disclosed with its reason"
+assert_refused 3 "receipt: stale verdict HOLD" "check: an unapproved inline review is not valid" -- receipt_in "$REPO2" check --base main
+receipt_in "$REPO2" approve --fingerprint "$FP2" --by owner >/dev/null
 run receipt_in "$REPO2" check --base main
-assert_exit 0 "check: a GO receipt with a lost review is still valid (lost is disclosed, not weighed)"
-assert_contains "$output" "receipt: not checked phase 5 test-engineer — no Agent tool in this harness" \
-  "check: a lost review prints a not-checked line with its reason"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-phase5.json"
-assert_not_contains "$output" "not checked" "write: a fully dispatched outcome prints no not-checked line"
-run receipt_in "$REPO2" check --base main
-assert_not_contains "$output" "not checked" "check: a fully dispatched receipt prints no not-checked line"
-# A receipt stored before reasons were required still verifies, and says so.
-"$PY" - "$STORE2/$FP2.json" <<'PYEOF'
-import json, sys
-path = sys.argv[1]
-receipt = json.load(open(path))
-for reviewer in receipt["reviewers"]:
-    if reviewer["phase"] == 5:
-        reviewer["dispatch"] = "lost"
-json.dump(receipt, open(path, "w"))
-PYEOF
-run receipt_in "$REPO2" check --base main
-assert_exit 0 "check: an old receipt whose lost entry has no reason is not refused"
-assert_contains "$output" "receipt: not checked phase 5 test-engineer — no reason recorded" \
-  "check: an old lost entry with no reason reads 'no reason recorded'"
-sed '/"phase": 4/ s/"dispatch": "[a-z]*"/"dispatch": "lost"/' "$BOX/outcome-phase5.json" > "$BOX/outcome-lost-phase4.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-lost-phase4.json"
-assert_exit 2 "write: dispatch lost on a phase 1-4 entry is refused"
-assert_contains "$output" "lost is only for the phase 5 test-engineer" "write: the lost-on-phase-4 refusal says where lost is allowed"
-sed 's/"lens": "test-engineer", "dispatch": "dispatched"}$/"lens": "other", "dispatch": "lost"}/' "$BOX/outcome-phase5.json" > "$BOX/outcome-lost-other-lens.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-lost-other-lens.json"
-assert_exit 2 "write: dispatch lost on a phase 5 entry with another lens is refused"
-assert_contains "$output" "lost is only for the phase 5 test-engineer" "write: the lost-on-another-lens refusal says where lost is allowed"
-sed 's/"dispatch": "dispatched"}$/"dispatch": "skipped"}/' "$BOX/outcome-phase5.json" > "$BOX/outcome-skipped.json"
-run receipt_in "$REPO2" write --outcome "$BOX/outcome-skipped.json"
-assert_exit 2 "write: an unknown dispatch value is still refused"
+assert_exit 0 "check: the owner's approval makes the inline review valid"
+assert_contains "$output" "receipt: valid HOLD-approved" "check: an approved inline review reads HOLD-approved"
+make_outcome "$BOX/outcome-go.json" "$TREE2" no 0 GO 0 '"full"' ""
+receipt_in "$REPO2" write --outcome "$BOX/outcome-go.json" >/dev/null
 
 # --- MUST-FIX forces STOP regardless of a supplied verdict -----------------
 make_outcome "$BOX/outcome-mustfix.json" "$TREE2" yes 0 GO 0 '"full"' "GO"
 OUT="$(receipt_in "$REPO2" write --outcome "$BOX/outcome-mustfix.json")"
 assert_contains "$OUT" "verdict STOP" "write: an unresolved MUST-FIX forces STOP"
 assert_file_contains "$STORE2/$FP2.json" "\"verdict\": \"STOP\"" "write: a supplied verdict of GO is ignored in favor of STOP"
-
-# --- design STOP forces STOP -------------------------------------------
-make_outcome "$BOX/outcome-designstop.json" "$TREE2" no 0 STOP 0 '"full"' ""
-OUT="$(receipt_in "$REPO2" write --outcome "$BOX/outcome-designstop.json")"
-assert_contains "$OUT" "verdict STOP" "write: design_verdict STOP forces STOP"
 
 # --- red tests forces STOP -------------------------------------------------
 make_outcome "$BOX/outcome-redtests.json" "$TREE2" no 0 GO 1 '"full"' ""
@@ -253,14 +342,14 @@ make_outcome "$BOX/outcome-should3.json" "$TREE2" no 3 GO 0 '"full"' ""
 OUT="$(receipt_in "$REPO2" write --outcome "$BOX/outcome-should3.json")"
 assert_contains "$OUT" "verdict GO" "write: exactly 3 unresolved SHOULD-FIX stays GO"
 
-# --- design HOLD forces HOLD ------------------------------------------------
-make_outcome "$BOX/outcome-designhold.json" "$TREE2" no 0 HOLD 0 '"full"' ""
-OUT="$(receipt_in "$REPO2" write --outcome "$BOX/outcome-designhold.json")"
-assert_contains "$OUT" "verdict HOLD" "write: design_verdict HOLD forces HOLD"
+# --- an inline review with a MUST-FIX is STOP, not HOLD ----------------------
+make_outcome "$BOX/outcome-inline-mustfix.json" "$TREE2" yes 0 HOLD 0 '"full"' ""
+OUT="$(receipt_in "$REPO2" write --outcome "$BOX/outcome-inline-mustfix.json")"
+assert_contains "$OUT" "verdict STOP" "write: an inline review never softens a MUST-FIX below STOP"
 
 # --- schema failure: nothing written, exit 2 -------------------------------
 cat > "$BOX/outcome-bad-schema.json" <<'EOF'
-{"reviewers": [], "unresolved": [], "tests": {"exit": 0}, "design_verdict": "GO", "scope": "full"}
+{"review": {}, "unresolved": [], "tests": {"exit": 0}, "scope": "full"}
 EOF
 BEFORE_COUNT=$(ls "$STORE2" | wc -l | tr -d ' ')
 assert_refused 2 "receipt: invalid outcome" "write: a schema failure exits 2 and names the refusal" -- \
@@ -280,6 +369,7 @@ assert_refused 2 "parent: no stored receipt" "write: a delta scope naming an uns
 
 # --- delta receipt: SHOULD-FIX carried back to the nearest approved HOLD ---
 REPO2B="$(feature_repo)"
+OUTCOME_REPO="$REPO2B"
 FP_OUT_B="$(receipt_in "$REPO2B" fingerprint --base main)"
 TREE2B="$(fp_field 2 "$FP_OUT_B")"
 FP2B="$(fp_field 3 "$FP_OUT_B")"
@@ -312,37 +402,35 @@ make_outcome "$BOX/outcome-delta-carry2.json" "$TREE2B3" no 2 GO 0 '["feature.tx
 OUT="$(receipt_in "$REPO2B" write --outcome "$BOX/outcome-delta-carry2.json" --parent "$FP2B2")"
 assert_contains "$OUT" "verdict HOLD" "write: SHOULD-FIX carried through a GO link back to the approved HOLD force HOLD"
 
-# --- a lost review in the parent chain stays disclosed on a delta receipt ----
-# (specs/slice-three-outcomes.md AC3) The delta reviews only its own paths, so
-# the parent's unchecked review still covers the rest of the diff.
-with_phase5() { # with_phase5 <in> <out> <dispatch-json-fields>
-  awk -v f="$3" '{ if ($0 ~ /"phase": 4/) { print $0 ","; print "    {\"phase\": 5, \"lens\": \"test-engineer\", " f "}" } else print $0 }' "$1" > "$2"
-}
+# --- an inline review in the parent chain stays disclosed on a delta receipt --
+# The delta reviews only its own paths, so the parent's inline review still
+# covers the rest of the diff.
 REPO2C="$(feature_repo)"
+OUTCOME_REPO="$REPO2C"
 FP_OUT_C="$(receipt_in "$REPO2C" fingerprint --base main)"
 FP2C="$(fp_field 3 "$FP_OUT_C")"
-make_outcome "$BOX/outcome-lostparent-base.json" "$(fp_field 2 "$FP_OUT_C")" no 0 GO 0 '"full"' ""
-with_phase5 "$BOX/outcome-lostparent-base.json" "$BOX/outcome-lostparent.json" '"dispatch": "lost", "reason": "tool unavailable for original scope"'
-receipt_in "$REPO2C" write --outcome "$BOX/outcome-lostparent.json" >/dev/null
+make_outcome "$BOX/outcome-inlineparent.json" "$(fp_field 2 "$FP_OUT_C")" no 0 HOLD 0 '"full"' ""
+receipt_in "$REPO2C" write --outcome "$BOX/outcome-inlineparent.json" >/dev/null
+receipt_in "$REPO2C" approve --fingerprint "$FP2C" --by owner >/dev/null
 printf 'delta b\n' > "$REPO2C/b.txt"
 git -C "$REPO2C" add -A
 git -C "$REPO2C" -c commit.gpgsign=false commit -q -m "delta b"
-make_outcome "$BOX/outcome-cleandelta-base.json" "$(fp_field 2 "$(receipt_in "$REPO2C" fingerprint --base main)")" no 0 GO 0 '["b.txt"]' ""
-with_phase5 "$BOX/outcome-cleandelta-base.json" "$BOX/outcome-cleandelta.json" '"dispatch": "dispatched"'
+make_outcome "$BOX/outcome-cleandelta.json" "$(fp_field 2 "$(receipt_in "$REPO2C" fingerprint --base main)")" no 0 GO 0 '["b.txt"]' ""
 run receipt_in "$REPO2C" write --outcome "$BOX/outcome-cleandelta.json" --parent "$FP2C"
-assert_exit 0 "write: a fully dispatched delta over a parent with a lost review is accepted"
-assert_contains "$output" "receipt: not checked phase 5 test-engineer — tool unavailable for original scope (inherited from ${FP2C:0:8})" \
-  "write: a delta discloses the lost review it inherits from its parent"
+assert_exit 0 "write: a dispatched delta over an approved inline parent is accepted"
+assert_contains "$output" "receipt: inline review — no sub-agent dispatch in this harness (inherited from ${FP2C:0:8})" \
+  "write: a delta discloses the inline review it inherits from its parent"
 run receipt_in "$REPO2C" check --base main
-assert_exit 0 "check: the delta over a lost-review parent is still valid (disclosed, not weighed)"
-assert_contains "$output" "receipt: not checked phase 5 test-engineer — tool unavailable for original scope (inherited from ${FP2C:0:8})" \
-  "check: a delta discloses the lost review it inherits from its parent"
+assert_exit 0 "check: the delta over an approved inline parent is valid"
+assert_contains "$output" "receipt: inline review — no sub-agent dispatch in this harness (inherited from ${FP2C:0:8})" \
+  "check: a delta discloses the inline review it inherits from its parent"
 
 # ===========================================================================
 printf '\n--- check and approve ---\n'
 # ===========================================================================
 
 REPO3="$(feature_repo)"
+OUTCOME_REPO="$REPO3"
 GIT_COMMON_3="$(git -C "$REPO3" rev-parse --path-format=absolute --git-common-dir)"
 STORE3="$GIT_COMMON_3/quality-receipts"
 
@@ -435,6 +523,7 @@ assert_contains "$OUT" "receipt: stale policy-changed" "check: the test-engineer
 
 # --- parent-invalid: corrupt a chain ancestor's policy ---------------------
 REPO4="$(feature_repo)"
+OUTCOME_REPO="$REPO4"
 GIT_COMMON_4="$(git -C "$REPO4" rev-parse --path-format=absolute --git-common-dir)"
 STORE4="$GIT_COMMON_4/quality-receipts"
 FP_OUT4="$(receipt_in "$REPO4" fingerprint --base main)"
@@ -469,6 +558,7 @@ assert_refused 3 "receipt: stale parent-invalid" "check: a delta receipt whose p
 
 # --- delta after a base merge excludes files only the base changed ---------
 REPO5="$(feature_repo)"
+OUTCOME_REPO="$REPO5"
 GIT_COMMON_5="$(git -C "$REPO5" rev-parse --path-format=absolute --git-common-dir)"
 STORE5="$GIT_COMMON_5/quality-receipts"
 FP_OUT5="$(receipt_in "$REPO5" fingerprint --base main)"
@@ -498,6 +588,7 @@ assert_contains "$output" "receipt: stale diff-changed" "check: reports diff-cha
 
 # --- a fingerprint argument never names a path outside the store ----------
 REPO6="$(feature_repo)"
+OUTCOME_REPO="$REPO6"
 STORE6="$(git -C "$REPO6" rev-parse --path-format=absolute --git-common-dir)/quality-receipts"
 mkdir -p "$STORE6"
 printf '{"verdict": "HOLD"}\n' > "$BOX/escape.json"

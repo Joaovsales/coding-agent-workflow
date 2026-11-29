@@ -70,8 +70,8 @@ then `~/.agents/references/` on Pi and Codex — and paste its § *Emission form
 prompt verbatim. When all three are missing, stop before dispatch:
 `review dispatch refused: finding-model.md not found in .agents/references/, ${CLAUDE_PLUGIN_ROOT}/.agents/references/, ~/.agents/references/ — run /sync`. Never dispatch a reviewer with no output format.
 
-Withhold conclusions — no prior findings, no builder rationale. Batches are the unit
-of independence here (Phase 3), so an inherited opinion inflates corroboration.
+Withhold conclusions — no prior findings, no builder rationale: a reviewer handed
+an opinion returns it as an echo.
 
 Do **not** ask the agent for the old single-axis `[MUST-FIX]`-only format. The
 persona emits four axes; an instruction to strip them here silently discards the
@@ -81,11 +81,9 @@ persona emits four axes; an instruction to strip them here silently discards the
 
 When dispatch is unavailable — a routine prompt with no sub-agent capability, or
 a harness that cannot spawn the reviewer — run the review **inline** in this
-context over the same batches, with the same seven items in hand. Report it as
-`single batch — no promotion available` in the *Review independence* line: one
-context reading every batch is one witness, so Phase 3 promotes nothing on
-agreement. Findings are still emitted and still gated exactly as dispatched
-ones are.
+context over the same batches, with the same seven items in hand, and report it
+as `inline — <reason>` in the *Review dispatch* line. Findings are still emitted
+and still gated exactly as dispatched ones are.
 
 ### Agent Failure Handling
 - If the agent errors or returns unparseable output: log the failure, label review status `degraded`, and proceed to Phase 3 with a warning.
@@ -113,10 +111,9 @@ Deduplicate identical findings (same file:line + same root cause):
 - Keep the **highest** `severity`.
 - Take the **more conservative** `autofix_class` (`advisory` > `manual` >
   `gated_auto`). Synthesis never widens.
-- Two findings from **separately dispatched** batches naming the same `file:line`
-  are independent corroboration: promote `confidence` by exactly one anchor. Two
-  lenses inside a single batch are not — see `.agents/references/finding-model.md` § *Independence Accounting*. Batching files therefore trades corroboration for tool calls;
-  state which happened in the output.
+- Keep the anchor the best `evidence` earns. Two batches naming the same
+  `file:line` merge into one finding; agreement promotes nothing
+  (`.agents/references/finding-model.md` § *Resolving an anchor-75 finding*).
 
 ---
 
@@ -178,7 +175,7 @@ When invoked manually, produce:
 ## Verdict
 🟢 GO / 🟡 HOLD / 🔴 STOP
 
-Review independence: [N batches dispatched separately / single batch — no promotion available]
+Review dispatch: [N batches dispatched / inline — <reason>]
 Unconfirmed (anchor 50, excluded from the verdict): [N — list, or none]
 
 ## Design Debt (if HOLD or acknowledged STOP)

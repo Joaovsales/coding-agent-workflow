@@ -3,7 +3,7 @@
 quality receipt that `/quality-gate` and `/wrap-up-session` trade instead of
 re-reviewing an unchanged diff (specs/quality-receipt-closure.md).
 
-Four subcommands:
+Five subcommands:
 
   * **fingerprint** — hash the `tasks/**`-excluded diff between the branch's
     merge-base and the current working tree (tracked + untracked, not
@@ -15,6 +15,8 @@ Four subcommands:
   * **check** — read-only: is the stored receipt (or its delta chain) still
     valid for the current tree and policy?
   * **approve** — record a human's approval of a HOLD receipt.
+  * **nonce** — mint this branch's review nonce and builder canary, the pair
+    `review_evidence.py` checks a reviewer's transcript against.
 
 The tree hash mirrors `.agents/skills/build/scripts/cached-suite.sh`'s
 `working_tree_hash`: a temporary index, `git add -A` with `core.safecrlf=false`,
@@ -35,7 +37,10 @@ import tempfile
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
-SCHEMA = "quality-receipt/1"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from review_evidence import EvidenceError, mint_nonce, verify_review  # noqa: E402
+
+SCHEMA = "quality-receipt/2"
 DEFAULT_BASE_CANDIDATES = (
     "origin/main",
     "origin/master",
@@ -59,11 +64,16 @@ DIFF_FLAGS = (
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 POLICY_FILES = (
     __file__,
+    os.path.join(_SCRIPTS_DIR, "review_evidence.py"),
     os.path.join(_SCRIPTS_DIR, "..", "SKILL.md"),
+    *(os.path.join(_SCRIPTS_DIR, "..", "references", f"lens-{lens}.md")
+      for lens in ("structure", "deslop", "security", "design", "tests")),
     os.path.join(_SCRIPTS_DIR, "..", "..", "security-scan", "SKILL.md"),
     os.path.join(_SCRIPTS_DIR, "..", "..", "software-design-expert-review", "SKILL.md"),
     os.path.join(_SCRIPTS_DIR, "..", "..", "..", "agents", "software-design-expert-review.md"),
     os.path.join(_SCRIPTS_DIR, "..", "..", "..", "agents", "test-engineer.md"),
+    os.path.join(_SCRIPTS_DIR, "..", "..", "..", "agents", "code-reviewer.md"),
+    os.path.join(_SCRIPTS_DIR, "..", "..", "..", "agents", "critic.md"),
     os.path.join(_SCRIPTS_DIR, "..", "..", "..", "references", "finding-model.md"),
     os.path.join(_SCRIPTS_DIR, "..", "..", "..", "references", "review-dispatch-contract.md"),
 )
@@ -73,7 +83,6 @@ CONFIDENCES = (50, 75, 100)
 AUTOFIX_CLASSES = ("gated_auto", "manual", "advisory")
 OWNERS = ("agent", "human", "release")
 VERDICTS = ("GO", "HOLD", "STOP")
-DISPATCHES = ("dispatched", "inline", "lost")
 
 
 class ReceiptError(Exception):
@@ -212,30 +221,7 @@ def validate_finding(finding: Dict, index: int) -> None:
     _require(finding.get("owner") in OWNERS, f"unresolved[{index}].owner: must be one of {OWNERS}")
     _require(isinstance(finding.get("location"), str) and finding["location"], f"unresolved[{index}].location: required")
     _require(isinstance(finding.get("summary"), str) and finding["summary"], f"unresolved[{index}].summary: required")
-
-
-def validate_reviewer(reviewer: Dict, index: int) -> None:
-    _require(isinstance(reviewer, dict), f"reviewers[{index}]: not an object")
-    _require(isinstance(reviewer.get("phase"), int), f"reviewers[{index}].phase: required")
-    _require(isinstance(reviewer.get("lens"), str) and reviewer["lens"], f"reviewers[{index}].lens: required")
-    _require(reviewer.get("dispatch") in DISPATCHES, f"reviewers[{index}].dispatch: must be one of {DISPATCHES}")
-    _require(
-        reviewer["dispatch"] != "lost" or (reviewer["phase"] == 5 and reviewer["lens"] == "test-engineer"),
-        f"reviewers[{index}].dispatch: lost is only for the phase 5 test-engineer entry",
-    )
-    reason = reviewer.get("reason")
-    _require(
-        reviewer["dispatch"] != "lost" or (isinstance(reason, str) and bool(reason.strip())),
-        f"reviewers[{index}].reason: required when dispatch is lost",
-    )
-
-
-def validate_reviewers(reviewers: object) -> None:
-    _require(isinstance(reviewers, list) and len(reviewers) > 0, "reviewers: must be a non-empty list")
-    for index, reviewer in enumerate(reviewers):
-        validate_reviewer(reviewer, index)
-    phases_present = {reviewer.get("phase") for reviewer in reviewers}
-    _require({1, 2, 3, 4}.issubset(phases_present), "reviewers: phases 1-4 must each be present")
+    _require(finding.get("id") is None or isinstance(finding["id"], str), f"unresolved[{index}].id: a '<pass>.<number>' string")
 
 
 def validate_tests(tests: object, tree: str) -> None:
@@ -248,12 +234,10 @@ def validate_tests(tests: object, tree: str) -> None:
 
 def validate_outcome(outcome: Dict, tree: str) -> None:
     _require(isinstance(outcome, dict), "outcome is not an object")
-    validate_reviewers(outcome.get("reviewers"))
     unresolved = outcome.get("unresolved", [])
     _require(isinstance(unresolved, list), "unresolved: must be a list")
     for index, finding in enumerate(unresolved):
         validate_finding(finding, index)
-    _require(outcome.get("design_verdict") in VERDICTS, f"design_verdict: must be one of {VERDICTS}")
     validate_tests(outcome.get("tests"), tree)
     scope = outcome.get("scope")
     is_delta = isinstance(scope, list) and len(scope) > 0
@@ -344,14 +328,16 @@ def chain_should_fix_carry(parent_fingerprint: Optional[str]) -> int:
 
 
 def derive_verdict(outcome: Dict, parent: Optional[str]) -> str:
+    """STOP on a MUST-FIX or red tests; HOLD on more than three SHOULD-FIX (summed
+    up the chain) or on an inline review, which only the owner's approval clears."""
     unresolved = outcome.get("unresolved", [])
     should_fix = _should_fix_count(unresolved)
     if parent:
         should_fix += chain_should_fix_carry(parent)
 
-    if _has_must_fix(unresolved) or outcome.get("design_verdict") == "STOP" or outcome["tests"]["exit"] != 0:
+    if _has_must_fix(unresolved) or outcome["tests"]["exit"] != 0:
         return "STOP"
-    if should_fix > 3 or outcome.get("design_verdict") == "HOLD":
+    if should_fix > 3 or outcome["review"]["dispatch"] == "inline":
         return "HOLD"
     return "GO"
 
@@ -360,17 +346,16 @@ def derive_verdict(outcome: Dict, parent: Optional[str]) -> str:
 # write
 # --------------------------------------------------------------------------
 
-def print_not_checked(receipt: Dict) -> None:
-    """One line per lost review in the receipt and every ancestor in its parent
-    chain, so a receipt with one never reads as fully checked. A delta reviews
-    only its own paths, so an ancestor's lost review still stands; its line names
-    the ancestor. A receipt stored before reasons were required has none."""
+def print_inline_reviews(receipt: Dict) -> None:
+    """One line per inline review in the receipt and every ancestor in its parent
+    chain, so a receipt that rests on one never reads as independently reviewed.
+    A delta reviews only its own paths, so an ancestor's inline review still
+    stands; its line names the ancestor."""
     for ancestor, link in enumerate(_receipt_chain(receipt)):
-        inherited = f" (inherited from {str(link.get('fingerprint'))[:8]})" if ancestor else ""
-        for reviewer in link.get("reviewers", []):
-            if reviewer.get("dispatch") == "lost":
-                reason = reviewer.get("reason") or "no reason recorded"
-                print(f"receipt: not checked phase {reviewer.get('phase')} {reviewer.get('lens')} — {reason}{inherited}")
+        review = link.get("review") or {}
+        if review.get("dispatch") == "inline":
+            inherited = f" (inherited from {str(link.get('fingerprint'))[:8]})" if ancestor else ""
+            print(f"receipt: inline review — {review.get('reason') or 'no reason recorded'}{inherited}")
 
 
 def _receipt_chain(receipt: Dict) -> List[Dict]:
@@ -421,10 +406,9 @@ def build_receipt(outcome: Dict, measured: Tuple[str, str, str], parent: Optiona
         "policy": policy_hash(),
         "scope": outcome["scope"],
         "parent": parent,
-        "reviewers": outcome["reviewers"],
+        "review": outcome["review"],
         "tests": outcome["tests"],
         "unresolved": outcome.get("unresolved", []),
-        "design_verdict": outcome["design_verdict"],
         "verdict": derive_verdict(outcome, parent),
         "hold_approved_by": None,
         "written_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -436,12 +420,16 @@ def cmd_write(args: argparse.Namespace) -> None:
     measured = compute_fingerprint(None)
     base, tree, fingerprint = measured
     validate_outcome(outcome, tree)
+    try:
+        outcome["review"] = verify_review(outcome.get("review"), load_nonce(), outcome.get("unresolved", []))
+    except EvidenceError as exc:
+        raise ReceiptError(f"invalid outcome — {exc}")
     validate_parent(outcome["scope"], args.parent)
     receipt = build_receipt(outcome, measured, args.parent)
     _atomic_write(receipt_path(fingerprint), receipt)
     _atomic_write(pointer_path(), {"fingerprint": fingerprint, "tree": tree, "base": base})
     print(f"receipt: written {fingerprint[:8]} verdict {receipt['verdict']} policy {receipt['policy']}")
-    print_not_checked(receipt)
+    print_inline_reviews(receipt)
 
 
 # --------------------------------------------------------------------------
@@ -513,7 +501,7 @@ def cmd_check(args: argparse.Namespace) -> None:
         print(f"receipt: stale {stale}")
         sys.exit(3)
     print(f"receipt: valid {label} {fingerprint[:8]} policy {policy}")
-    print_not_checked(receipt)
+    print_inline_reviews(receipt)
 
 
 # --------------------------------------------------------------------------
@@ -529,6 +517,29 @@ def cmd_approve(args: argparse.Namespace) -> None:
     receipt["hold_approved_by"] = args.by
     _atomic_write(receipt_path(args.fingerprint), receipt)
     print(f"receipt: approved {args.fingerprint[:8]} by {args.by}")
+
+
+# --------------------------------------------------------------------------
+# nonce
+# --------------------------------------------------------------------------
+
+def nonce_path(branch: Optional[str] = None) -> str:
+    return os.path.join(receipts_dir(), f"nonce-{sanitize_branch(branch or current_branch())}.json")
+
+
+def load_nonce() -> Optional[Dict[str, str]]:
+    return _read_json(nonce_path(), None)
+
+
+def cmd_nonce(args: argparse.Namespace) -> None:
+    """Mint this branch's pair. The review nonce goes into every reviewer prompt;
+    the canary stays in the builder's context, so a transcript carrying it
+    inherited that context."""
+    pair = mint_nonce()
+    _atomic_write(nonce_path(), pair)
+    print(f"review-nonce: {pair['review_nonce']}")
+    print(f"builder-canary: {pair['builder_canary']}")
+
 
 # --------------------------------------------------------------------------
 # fingerprint
@@ -564,6 +575,9 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--fingerprint", required=True)
     approve.add_argument("--by", required=True)
     approve.set_defaults(func=cmd_approve)
+
+    nonce = sub.add_parser("nonce")
+    nonce.set_defaults(func=cmd_nonce)
 
     return parser
 
