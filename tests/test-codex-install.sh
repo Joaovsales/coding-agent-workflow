@@ -364,4 +364,82 @@ else
     "renderer: malformed input identifies the source file"
 fi
 
+# Issue #510: launcher changes must reconcile the exact installed adapter only.
+if "$TEST_PYTHON" - "$RENDERER" "$BOX" <<'PY510'
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+renderer, box = map(Path, sys.argv[1:])
+path = box / "hook reconciliation" / "hooks.json"
+path.parent.mkdir()
+adapter = str(path.parent / "jplugin-agentic-development-session-start.py")
+unrelated = {"type": "command", "command": "echo unrelated"}
+other_adapter = {"type": "command", "command": "python3 /other/jplugin-agentic-development-session-start.py"}
+group = {"matcher": "startup", "hooks": [unrelated, {"type": "command", "command": f"'/old environment/bin/python' {shlex.quote(adapter)}"}, other_adapter]}
+duplicates = {"hooks": [
+    {"type": "command", "command": f'/usr/bin/env python3 "{adapter}"'},
+    {"type": "command", "command": shlex.quote(adapter)},
+]}
+path.write_text(json.dumps({"hooks": {"SessionStart": [group, duplicates]}, "personal": True}))
+canonical = f"/usr/bin/python3 {shlex.quote(adapter)}"
+args = [sys.executable, str(renderer), "--merge-hooks", str(path), canonical, "bash /compact", "bash /end"]
+subprocess.run(args, check=True)
+data = json.loads(path.read_text())
+hooks = data["hooks"]["SessionStart"]
+commands = [h["command"] for g in hooks for h in g["hooks"]]
+assert commands.count(canonical) == 1, commands
+assert len(commands) == 3, commands
+assert not any("old environment" in c for c in commands), commands
+assert hooks[0]["hooks"][0] == unrelated
+assert hooks[0]["hooks"][-1] == other_adapter
+assert hooks[0]["matcher"] == "startup"
+assert data["personal"] is True
+before = path.read_bytes()
+subprocess.run(args, check=True)
+assert path.read_bytes() == before
+PY510
+then
+  pass "hooks: interpreter changes reconcile one exact adapter, preserve unrelated hooks and repeat identically"
+else
+  fail "hooks: interpreter changes reconcile one exact adapter, preserve unrelated hooks and repeat identically"
+fi
+
+# An activated disposable venv must not become the installed hook's runtime.
+if "$TEST_PYTHON" - "$INSTALL" "$BOX" <<'PY510'
+import json
+import os
+import shutil
+import shlex
+import subprocess
+import sys
+import venv
+from pathlib import Path
+
+installer, box = map(Path, sys.argv[1:])
+venv_path = box / "disposable environment"
+venv.create(venv_path, with_pip=False)
+bin_dir = venv_path / ("Scripts" if os.name == "nt" else "bin")
+home = box / "runtime home"
+codex = home / ".codex"
+env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex), AGENTS_HOME=str(home / ".agents"), PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
+subprocess.run(["bash", str(installer)], env=env, check=True, stdout=subprocess.DEVNULL)
+path = codex / "hooks.json"
+command = json.loads(path.read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+assert str(venv_path) not in shlex.split(command)[0], command
+before = path.read_bytes()
+shutil.rmtree(venv_path)
+result = subprocess.run(["bash", "-c", command], input='{"source":"startup"}', text=True, capture_output=True, env=env, check=True)
+assert json.loads(result.stdout)["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+subprocess.run(["bash", str(installer)], env=env, check=True, stdout=subprocess.DEVNULL)
+assert path.read_bytes() == before
+PY510
+then
+  pass "install: hook survives removal of the activating virtual environment and reinstalls identically"
+else
+  fail "install: hook survives removal of the activating virtual environment and reinstalls identically"
+fi
+
 finish

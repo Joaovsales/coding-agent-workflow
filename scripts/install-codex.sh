@@ -49,6 +49,9 @@ elif command -v python >/dev/null 2>&1; then
 else
   die "Python 3 is required to render Codex agents and hooks"
 fi
+# A virtual environment can disappear after installation; retain its base runtime.
+PYTHON_BIN="$("$PYTHON_BIN" -c 'import sys; print(getattr(sys, "_base_executable", None) or sys.executable)')" \
+  || die "Python 3.11 or newer is required before installing Codex files"
 "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
   || die "Python 3.11 or newer is required before installing Codex files"
 

@@ -1338,3 +1338,14 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Added explicit CLI opt-in while preserving generic validation.
 - Used the template's existing manual sync and startup ownership support from #491.
 - Split the reusable sync workflow into #492 after the unattended CI configuration gate refused the push.
+
+### [2026-11-30] — #510 Codex hook reconciliation
+
+- Reproduced launcher-dependent duplicate SessionStart registrations and a stored disposable venv interpreter with failing synthetic installer regressions.
+- Reconciled exact adapter operands while preserving unrelated hooks and selected the Python base executable for installed hooks.
+- Learning: [stale Codex hook launchers](solutions/bugs/codex-hook-launcher-changes-leave-stale-registration.md). CLI evidence: tasks/e2e-log.md.
+
+## Session Summary — [2026-11-30] [d18dafb..d18dafb]
+- Completed: #510 implementation and focused installer regression (56 assertions); affected suite (4 files).
+- Pending: full suite, publication and coordinator-owned independent five-lens quality review.
+- Carry-forward: do not merge; retain ownership through CI and review corrections.

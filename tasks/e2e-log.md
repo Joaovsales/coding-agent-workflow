@@ -2007,3 +2007,20 @@ Driver: repository test runner with isolated Git and CLI fixtures.
 - #235, #309, and #357: The citation scanner accepted valid citations, diagnosed broken wrapped references, and refused links to headings inside fenced examples. The repository citation check passed.
 
 Windows was not run locally. No downstream workflow was changed.
+
+## CLI Walkthrough — Codex hook reconciliation #510 — 2026-11-30 d18dafb
+
+Issue: https://github.com/Joaovsales/jplugin-agentic-development/issues/510
+Driver: `bash tests/test-codex-install.sh`, public synthetic temporary homes only.
+
+### AC-1: Reconcile one managed SessionStart adapter after interpreter changes
+Journey: Seed an old interpreter with quoted paths containing spaces, duplicate registrations and unrelated hooks; invoke the real renderer CLI with the current interpreter; inspect hooks.json; repeat.
+Negative: A hook for the same adapter basename at another path survives; unrelated hook order, matcher metadata and personal settings survive.
+Result: PASS — one canonical registration, byte-identical repeated merge.
+
+### AC-2: Installed hook survives deletion of an activated virtual environment
+Journey: Create a disposable venv; place its bin directory first on PATH; run the real installer into an isolated home containing spaces; delete the venv; execute the registered shell command with startup JSON; reinstall.
+Negative: The stored runtime must not reside in the deleted venv; execution must emit SessionStart JSON after deletion.
+Result: PASS — runtime survives, valid hook output, byte-identical repeated install.
+
+Evidence: Both new assertions failed before implementation; focused installer run afterward: 56 passed, 0 failed. Retained local logs: `/tmp/510-red.log`, `/tmp/510-green.log`.
