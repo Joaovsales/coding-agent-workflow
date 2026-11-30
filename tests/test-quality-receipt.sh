@@ -210,6 +210,7 @@ assert_file_contains "$STORE2/$FP2.json" "\"fingerprint\": \"$FP2\"" "write: sto
 BRANCH_SAN="$(git -C "$REPO2" rev-parse --abbrev-ref HEAD | tr '/' '-')"
 assert_file_exists "$STORE2/branch-$BRANCH_SAN.json" "write: stores the branch pointer"
 assert_file_contains "$STORE2/branch-$BRANCH_SAN.json" "\"fingerprint\": \"$FP2\"" "write: pointer names this fingerprint"
+assert_contains "$OUT" "base $(fp_field 1 "$FP_OUT")" "write: identifies the resolved base of the reviewed diff"
 
 # --- review evidence: a dispatched review is accepted only with verifiable evidence
 # (specs/single-fresh-reviewer.md AC1, AC3, AC6)
@@ -447,7 +448,53 @@ run receipt_in "$REPO3" check --base main
 assert_exit 0 "check: a valid GO receipt exits 0"
 assert_contains "$output" "receipt: valid GO ${FP3:0:8} policy qg1-" "check: names the valid GO line"
 
+# --- empty diff: tasks are excluded and a pushed base can reach HEAD (#429) ---
+EMPTY_REPO="$(feature_repo)"
+OUTCOME_REPO="$EMPTY_REPO"
+EMPTY_STORE="$(git -C "$EMPTY_REPO" rev-parse --path-format=absolute --git-common-dir)/quality-receipts"
+EMPTY_REMOTE="$BOX/receipt-remote.git"
+git init -q --bare "$EMPTY_REMOTE"
+git -C "$EMPTY_REPO" remote add origin "$EMPTY_REMOTE"
+git -C "$EMPTY_REPO" push -q origin main
+REVIEWED="$(receipt_in "$EMPTY_REPO" fingerprint)"
+REVIEWED_BASE="$(fp_field 1 "$REVIEWED")"
+REVIEWED_FP="$(fp_field 3 "$REVIEWED")"
+make_outcome "$BOX/outcome-reviewed.json" "$(fp_field 2 "$REVIEWED")" no 0 GO 0 '"full"' ""
+assert_exit 0 "write: a real diff against origin/main is accepted" -- \
+  receipt_in "$EMPTY_REPO" write --outcome "$BOX/outcome-reviewed.json"
+git -C "$EMPTY_REPO" push -q -u origin feature
+assert_exit 0 "check: pushing the feature keeps the real diff valid" -- receipt_in "$EMPTY_REPO" check
+git -C "$EMPTY_REPO" push -q origin HEAD:main
+assert_exit 0 "check: after the base advances, the intended base still verifies" -- \
+  receipt_in "$EMPTY_REPO" check --base "$REVIEWED_BASE"
+assert_contains "$output" "receipt: valid GO ${REVIEWED_FP:0:8}" "check: the intended base verifies the original receipt"
+
+mkdir "$EMPTY_REPO/tasks"
+printf 'bookkeeping\n' > "$EMPTY_REPO/tasks/notes.md"
+EMPTY="$(receipt_in "$EMPTY_REPO" fingerprint)"
+EMPTY_FP="$(fp_field 3 "$EMPTY")"
+make_outcome "$BOX/outcome-empty.json" "$(fp_field 2 "$EMPTY")" no 0 GO 0 '"full"' ""
+assert_refused 2 "empty diff" "write: a tasks-only diff cannot mint a receipt" -- \
+  receipt_in "$EMPTY_REPO" write --outcome "$BOX/outcome-empty.json"
+assert_file_absent "$EMPTY_STORE/$EMPTY_FP.json" "write: no empty-diff receipt file is written"
+assert_file_contains "$EMPTY_STORE/branch-feature.json" "\"fingerprint\": \"$REVIEWED_FP\"" \
+  "write: the branch pointer still names the reviewed diff"
+
+# Model a stored GO from a version that allowed receipts for the empty diff.
+sed "s/$REVIEWED_FP/$EMPTY_FP/g" "$EMPTY_STORE/$REVIEWED_FP.json" > "$EMPTY_STORE/$EMPTY_FP.json"
+assert_refused 3 "receipt: stale empty-diff" "check: omitting the base cannot reuse a stored empty receipt" -- \
+  receipt_in "$EMPTY_REPO" check
+assert_refused 3 "receipt: stale empty-diff" "check: an explicit empty base cannot reuse a stored empty receipt" -- \
+  receipt_in "$EMPTY_REPO" check --base origin/main
+
+printf 'new feature change\n' > "$EMPTY_REPO/feature.txt"
+NEW_TREE="$(fp_field 2 "$(receipt_in "$EMPTY_REPO" fingerprint)")"
+make_outcome "$BOX/outcome-empty-parent.json" "$NEW_TREE" no 0 GO 0 '["feature.txt"]' ""
+assert_refused 2 "no stored receipt $EMPTY_FP" "write: a delta cannot inherit an empty review" -- \
+  receipt_in "$EMPTY_REPO" write --outcome "$BOX/outcome-empty-parent.json" --parent "$EMPTY_FP"
+
 # --- diff-changed: a new tree with the branch pointer naming a valid parent -
+OUTCOME_REPO="$REPO3"
 printf 'diff changed\n' > "$REPO3/feature.txt"
 git -C "$REPO3" add -A
 git -C "$REPO3" -c commit.gpgsign=false commit -q -m "diff change"

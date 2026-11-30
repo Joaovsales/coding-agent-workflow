@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from review_evidence import EvidenceError, mint_nonce, verify_review  # noqa: E402
 
 SCHEMA = "quality-receipt/2"
+EMPTY_DIFF_FINGERPRINT = hashlib.sha256(b"").hexdigest()
 DEFAULT_BASE_CANDIDATES = (
     "origin/main",
     "origin/master",
@@ -286,6 +287,9 @@ def _read_json(path: str, on_corrupt: Optional[Dict]) -> Optional[Dict]:
 
 
 def load_receipt(fingerprint: str) -> Optional[Dict]:
+    # An older receipt for the empty diff cannot supply review evidence.
+    if fingerprint == EMPTY_DIFF_FINGERPRINT:
+        return None
     # A corrupt receipt loads as one with no schema, so `check` reports it as
     # `stale schema` and the gate re-runs, instead of crashing wrap-up.
     return _read_json(receipt_path(fingerprint), {})
@@ -419,6 +423,8 @@ def cmd_write(args: argparse.Namespace) -> None:
     outcome = load_outcome(args.outcome)
     measured = compute_fingerprint(None)
     base, tree, fingerprint = measured
+    if fingerprint == EMPTY_DIFF_FINGERPRINT:
+        raise ReceiptError(f"empty diff against base {base} (tasks/** excluded)")
     validate_outcome(outcome, tree)
     try:
         outcome["review"] = verify_review(outcome.get("review"), load_nonce(), outcome.get("unresolved", []))
@@ -428,7 +434,7 @@ def cmd_write(args: argparse.Namespace) -> None:
     receipt = build_receipt(outcome, measured, args.parent)
     _atomic_write(receipt_path(fingerprint), receipt)
     _atomic_write(pointer_path(), {"fingerprint": fingerprint, "tree": tree, "base": base})
-    print(f"receipt: written {fingerprint[:8]} verdict {receipt['verdict']} policy {receipt['policy']}")
+    print(f"receipt: written {fingerprint[:8]} verdict {receipt['verdict']} policy {receipt['policy']} base {base}")
     print_inline_reviews(receipt)
 
 
@@ -491,9 +497,11 @@ def stale_against_pointer(base: str, tree: str, policy: str) -> str:
 
 def cmd_check(args: argparse.Namespace) -> None:
     base, tree, fingerprint = compute_fingerprint(args.base)
-    policy = policy_hash()
-    receipt = load_receipt(fingerprint)
     try:
+        if fingerprint == EMPTY_DIFF_FINGERPRINT:
+            raise Stale(f"empty-diff base {base}")
+        policy = policy_hash()
+        receipt = load_receipt(fingerprint)
         if receipt is None:
             raise Stale(stale_against_pointer(base, tree, policy))
         label = check_own_receipt(receipt, policy)
