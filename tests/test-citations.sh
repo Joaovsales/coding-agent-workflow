@@ -44,9 +44,22 @@ from pathlib import Path
 
 CITE = re.compile(r"`([^`\n]+\.md|/[a-z0-9-]+)`\s+§\s+\*([^*]+?)\*")
 HEADING = re.compile(r"^#{2,3} (.+?)\s*$|^\*\*([^*\n]+?)\.?\*\*", re.M)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 def collapse(s):
     return re.sub(r"\s+", " ", s).strip()
+
+def outside_fences(text):
+    fence = ""
+    for line in text.splitlines():
+        marker = FENCE.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+        elif marker:
+            fence = marker[1]
+        else:
+            yield line
 
 files = [p for p in Path(".agents").rglob("*.md") if ".claude/worktrees" not in p.as_posix()]
 files += list(Path(".claude/agents").glob("*.md"))
@@ -55,7 +68,8 @@ headings = {}
 def headings_of(path):
     if path not in headings:
         text = path.read_text(encoding="utf-8", errors="replace")
-        headings[path] = {collapse(m.group(1) or m.group(2)) for m in HEADING.finditer(text)}
+        visible_text = "\n".join(outside_fences(text))
+        headings[path] = {collapse(m.group(1) or m.group(2)) for m in HEADING.finditer(visible_text)}
     return headings[path]
 
 count = 0
@@ -86,6 +100,9 @@ mkdir -p "$fixture/.agents/skills/citation-example"
 cat > "$fixture/.agents/skills/citation-example/SKILL.md" <<'MD'
 ## Main heading
 ### 5. A wrapped heading
+```markdown
+## Example heading
+```
 **Bold label.** More text.
 MD
 cat > "$fixture/.agents/skills/citation-example/guide.md" <<'MD'
@@ -96,6 +113,7 @@ wrapped heading*
 `/missing-skill` §
 *Main heading*
 `SKILL.md` § *Bold label*
+`/citation-example` § *Example heading*
 MD
 cat > "$fixture/AGENTS.md" <<'MD'
 `.agents/skills/citation-example/SKILL.md` § *Main heading*
@@ -103,7 +121,8 @@ MD
 expected="$(cat <<'REPORT'
 FAIL .agents/skills/citation-example/guide.md:3 cites `/citation-example` § *Missing heading* — no such heading in .agents/skills/citation-example/SKILL.md
 FAIL .agents/skills/citation-example/guide.md:5 cites `/missing-skill` § *Main heading* — file not found
-COUNT 5
+FAIL .agents/skills/citation-example/guide.md:8 cites `/citation-example` § *Example heading* — no such heading in .agents/skills/citation-example/SKILL.md
+COUNT 6
 REPORT
 )"
 assert_eq "$expected" "$(scan_citations "$fixture" | tr -d '\r')" \

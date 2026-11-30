@@ -657,7 +657,7 @@ rename still name the old repository, a path GitHub no longer
 resolves for reusable workflows, so every weekly run ends `failure` with zero jobs.
 
 ```bash
-grep -nE "^[[:blank:]]+uses:[[:blank:]]*['\"]?[^[:space:]#'\"]+/\.github/workflows/sync-template\.yml@[^[:space:]#'\"]+" .github/workflows/sync-workflow.yml 2>/dev/null
+grep -nE "^[[:blank:]]+(uses|'uses'|\"uses\"):[[:blank:]]*['\"]?[^[:space:]#'\"]+/\.github/workflows/sync-template\.yml@[^[:space:]#'\"]+" .github/workflows/sync-workflow.yml 2>/dev/null
 ```
 
 No match: nothing to do. On a match, read the workflow and confirm that an

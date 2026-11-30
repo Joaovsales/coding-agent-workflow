@@ -39,6 +39,8 @@ printf '\n--- transitions: receipt ---\n'
 run_case "receipt-valid" \
   '{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"receipt":"valid"}' "action run-suite"
+run_case "receipt-record-only" "$D0" \
+  '{"receipt":"record-only"}' "action run-suite"
 run_case "receipt-stale-full-not-gated" \
   '{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"receipt":"stale","scope":"full"}' "action quality-gate scope=full"

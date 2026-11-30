@@ -35,7 +35,7 @@ which `table()`'s caller walks and verifies.
 Observation shapes (one dict key per phase, JSON on --observe; `ci` also takes
 the `mergeable` shapes, since watch-ci re-reads mergeability before it reports):
 
-    receipt:   {"receipt": "valid"} | {"receipt": "hold"} | {"receipt": "stale", "scope": "delta"|"full"}
+    receipt:   {"receipt": "valid"|"record-only"|"hold"} | {"receipt": "stale", "scope": "delta"|"full"}
     gate:      {"gate": "GO"|"HOLD-approved"|"HOLD"|"STOP"|"none"}
     approve:   {"approve": "approved"|"declined"}
     suite:     {"suite": "green"|"red"|"blocked"}
@@ -146,7 +146,7 @@ _ALWAYS = lambda state: True  # noqa: E731
 
 def _rows() -> List[Any]:
     return [
-        ("receipt", lambda o: o.get("receipt") == "valid", _ALWAYS, "suite"),
+        ("receipt", lambda o: o.get("receipt") in ("valid", "record-only"), _ALWAYS, "suite"),
         ("receipt", lambda o: o.get("receipt") == "hold", lambda s: not s.get("approved"), "approve"),
         (
             "receipt",

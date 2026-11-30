@@ -453,9 +453,9 @@ EMPTY_REPO="$(feature_repo)"
 OUTCOME_REPO="$EMPTY_REPO"
 EMPTY_STORE="$(git -C "$EMPTY_REPO" rev-parse --path-format=absolute --git-common-dir)/quality-receipts"
 EMPTY_REMOTE="$BOX/receipt-remote.git"
-git init -q --bare "$EMPTY_REMOTE"
+git clone -q --bare --single-branch --branch main "$EMPTY_REPO" "$EMPTY_REMOTE"
 git -C "$EMPTY_REPO" remote add origin "$EMPTY_REMOTE"
-git -C "$EMPTY_REPO" push -q origin main
+git -C "$EMPTY_REPO" fetch -q origin main
 REVIEWED="$(receipt_in "$EMPTY_REPO" fingerprint)"
 REVIEWED_BASE="$(fp_field 1 "$REVIEWED")"
 REVIEWED_FP="$(fp_field 3 "$REVIEWED")"
@@ -482,6 +482,10 @@ assert_file_contains "$EMPTY_STORE/branch-feature.json" "\"fingerprint\": \"$REV
 
 # Model a stored GO from a version that allowed receipts for the empty diff.
 sed "s/$REVIEWED_FP/$EMPTY_FP/g" "$EMPTY_STORE/$REVIEWED_FP.json" > "$EMPTY_STORE/$EMPTY_FP.json"
+CURRENT_BASE="$(git -C "$EMPTY_REPO" rev-parse origin/main)"
+assert_refused 3 "receipt: stale record-only base $CURRENT_BASE (tasks/** only)" "check: a record-only diff does not reuse a stored receipt" -- \
+  receipt_in "$EMPTY_REPO" check
+rm "$EMPTY_REPO/tasks/notes.md"
 assert_refused 3 "receipt: stale empty-diff" "check: omitting the base cannot reuse a stored empty receipt" -- \
   receipt_in "$EMPTY_REPO" check
 assert_refused 3 "receipt: stale empty-diff" "check: an explicit empty base cannot reuse a stored empty receipt" -- \

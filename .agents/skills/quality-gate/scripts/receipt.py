@@ -57,6 +57,7 @@ DIFF_FLAGS = (
     "--no-ext-diff",
     "--no-textconv",
     "--no-renames",
+    "--ignore-submodules=none",
     "--no-color",
     "--src-prefix=a/",
     "--dst-prefix=b/",
@@ -499,6 +500,8 @@ def cmd_check(args: argparse.Namespace) -> None:
     base, tree, fingerprint = compute_fingerprint(args.base)
     try:
         if fingerprint == EMPTY_DIFF_FINGERPRINT:
+            if tree != _git("rev-parse", f"{base}^{{tree}}"):
+                raise Stale(f"record-only base {base} (tasks/** only)")
             raise Stale(f"empty-diff base {base}")
         policy = policy_hash()
         receipt = load_receipt(fingerprint)
