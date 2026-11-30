@@ -606,7 +606,7 @@ index="$F_PUBLICATION/tasks/todo.md"
 ref='([#42](https://github.com/fixture-owner/fixture-repo/issues/42))'
 printf -- '- [~] Morph live grid recipe <!-- task-id: recipe.morph-live-grid --> — Keep the index prose %s (blocked-by: recipe.color-lut)\n' \
   "$ref" > "$index"
-fixture_github recipe.morph-live-grid --title 'Renamed grid' --kind feature --apply >/dev/null
+fixture_github recipe.morph-live-grid --title 'Renamed grid' --kind feature --apply --approve >/dev/null
 assert_file_contains "$index" "Renamed grid" "upsert GitHub update: renders the changed title"
 assert_file_contains "$index" "— Keep the index prose" "upsert GitHub update: preserves the omitted summary"
 assert_file_contains "$F_PUBLICATION/gh.log" "PATCH" "upsert GitHub update: updates the existing issue"
@@ -621,9 +621,9 @@ with open(sys.argv[1], "w", encoding="utf-8") as index:
 PY
 cp "$index" "$F_PUBLICATION/before"
 : > "$F_PUBLICATION/gh.log"
-preview="$(fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --dry-run 2>&1)"
+preview="$(fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --dry-run --approve 2>&1)"
 assert_eq "1" "$?" "upsert oversized update: preview refuses"
-apply="$(fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --apply 2>&1)"
+apply="$(fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --apply --approve 2>&1)"
 assert_eq "1" "$?" "upsert oversized update: apply refuses"
 assert_eq "$preview" "$apply" "upsert oversized update: preview and apply report the same diagnostic"
 assert_contains "$apply" "60000-character publish limit" "upsert oversized update: names the boundary"
@@ -647,7 +647,7 @@ cmp -s "$index" "$F_PUBLICATION/before"
 assert_eq "0" "$?" "upsert oversized fallback: index is untouched"
 
 mv "$tracking.bak" "$tracking"
-fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --summary 'Shorter summary' --apply >/dev/null
+fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --summary 'Shorter summary' --apply --approve >/dev/null
 assert_file_contains "$index" "— Shorter summary" "upsert oversized update: explicit replacement can recover"
 sed -i.bak 's/require_write_approval = false/require_write_approval = true/' "$tracking"
 fallback_apply="$(fixture_github recipe.morph-live-grid --title 'Pending grid title' --apply 2>&1)"
@@ -657,9 +657,9 @@ assert_file_contains "$index" "$ref — Shorter summary" "upsert fallback: keeps
 mv "$tracking.bak" "$tracking"
 printf -- '- [ ] Prewritten <!-- task-id: new.prewritten --> — draft summary\n' >> "$index"
 for id in new.fresh new.prewritten; do
-  preview="$(fixture_github "$id" --title 'New issue' --summary 'Publication summary' --dry-run 2>&1)"
+  preview="$(fixture_github "$id" --title 'New issue' --summary 'Publication summary' --dry-run --approve 2>&1)"
   assert_contains "$preview" "would create $id" "upsert $id: previews issue creation"
-  apply="$(fixture_github "$id" --title 'New issue' --summary 'Publication summary' --apply 2>&1)"
+  apply="$(fixture_github "$id" --title 'New issue' --summary 'Publication summary' --apply --approve 2>&1)"
   assert_eq "0" "$?" "upsert $id: creates the new GitHub issue"
   assert_contains "$apply" "created $id" "upsert $id: reports provider creation"
   assert_eq "1" "$(grep -Fc "task-id: $id --> — Publication summary ([#" "$index")" \

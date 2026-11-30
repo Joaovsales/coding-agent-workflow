@@ -3382,3 +3382,8 @@ Step ledger (routine `simplify`):
 - Completed: #497 existing task update fix, CLI walkthrough, and independent quality gate.
 - Pending: pull request checks and review.
 - Carry-forward: refresh preflight mirrors the local provider's default-kind rule.
+
+## Session Summary — [2026-11-30] [73a1325..e64b845] — closure repair 1
+
+- Completed: #497 GitHub fixtures explicitly approve only the intended external writes.
+- Pending: revised-head CI checks.

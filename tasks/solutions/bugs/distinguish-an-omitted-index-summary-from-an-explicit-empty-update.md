@@ -15,6 +15,6 @@ Issue: https://github.com/Joaovsales/jplugin-agentic-development/issues/497
 The CLI carries the option's presence separately from the task body
 (`.agents/skills/task-registry/scripts/task-registry.py:337`).
 Existing-row refresh validates the compact projection before the provider write
-(`.agents/skills/task-registry/scripts/registry/upsert.py:279`).
+(`.agents/skills/task-registry/scripts/registry/upsert.py:278`).
 The CLI fixture exercises omitted, explicit and overflow updates as well as
 creation with an issue URL assigned by the provider (`tests/test-task-registry-cli.sh:520`).
