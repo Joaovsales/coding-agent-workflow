@@ -8,6 +8,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import tempfile
 from pathlib import Path
 from typing import NoReturn, Optional
@@ -174,6 +175,44 @@ def _drop_legacy_adapter(groups: list) -> None:
     groups[:] = [g for g in groups if not (isinstance(g, dict) and g.get("hooks") == [])]
 
 
+def _reconcile_session_start(groups: list, command: str) -> None:
+    """Replace Python launchers for this exact installed adapter in place."""
+    adapter = shlex.split(command)[-1]
+    registered = False
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+            continue
+        kept = []
+        for hook in group["hooks"]:
+            try:
+                tokens = shlex.split(hook.get("command", "")) if isinstance(hook, dict) else []
+            except ValueError:
+                tokens = []
+            invocation = tokens[1:] if tokens and tokens[0].endswith("/env") else tokens
+            launcher = invocation[0].replace("\\", "/").rsplit("/", 1)[-1] if invocation else ""
+            managed = (
+                tokens
+                and tokens[-1] == adapter
+                # Only simple invocations identify the adapter as the script;
+                # other scripts and compound commands may use its path as data.
+                and (
+                    len(tokens) == 1
+                    or (
+                        len(invocation) == 2
+                        and re.fullmatch(r"python(?:\d+(?:\.\d+)*)?(?:\.exe)?", launcher)
+                    )
+                )
+            )
+            if managed:
+                if registered:
+                    continue
+                hook = {**hook, "command": command}
+                registered = True
+            kept.append(hook)
+        group["hooks"] = kept
+    groups[:] = [g for g in groups if not (isinstance(g, dict) and g.get("hooks") == [])]
+
+
 def merge_hooks(destination: Path, commands: list[str]) -> None:
     if destination.exists():
         try:
@@ -193,6 +232,8 @@ def merge_hooks(destination: Path, commands: list[str]) -> None:
         if not isinstance(groups, list):
             fail(f"{destination}: {event} must be an array")
         _drop_legacy_adapter(groups)
+        if event == "SessionStart":
+            _reconcile_session_start(groups, command)
         registered = any(
             isinstance(group, dict)
             and any(
