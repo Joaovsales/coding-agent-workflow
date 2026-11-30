@@ -2035,3 +2035,21 @@ Journey: Seed a personal Python script with the installed adapter path as its ar
 Negative: Neither the personal script nor the compound command may be replaced, removed or reordered.
 Result: PASS — both commands and their order survive; one canonical managed registration remains; repeated merge is byte-identical.
 Evidence: regression red on the published head (55 passed, 1 failed), green after correction (56 passed, 0 failed). Independent reviewer reproduction fails on the original head and exits 0 after correction. Logs: `/tmp/510-review-red.log`, `/tmp/510-review-green.log`, `/tmp/510-review-repro-red.log`, `/tmp/510-review-repro-green.log`.
+
+## CLI Walkthrough — Task registry summary refresh — 2026-11-30 b0ac7c9
+
+Issue: https://github.com/Joaovsales/jplugin-agentic-development/issues/497
+Spec: specs/task-registry.md
+Driver: `TEST_CASE='12.*' bash tests/test-task-registry-cli.sh` through a PTY with disposable local data and an offline GitHub fixture.
+
+### Existing task updates
+Journey: Create a local task, retain its index summary through a rename and reopen, then replace and clear the summary explicitly. Refresh a linked GitHub fixture through the real CLI.
+Result: PASS. Identical projections retain the index bytes and equivalent changed projections use the same layout.
+
+### Refusal before persistence
+Negative: Give the existing linked row a summary that fills the grammar's length budget, then request a longer title.
+Result: PASS. Preview and apply both exit 1 with the same recovery guidance. The index is identical and the fixture reports no provider write. A shorter explicit summary allows the update.
+
+### Task creation
+Journey: Preview and apply a task with a supplied summary for both an empty slot and a prewritten unlinked row.
+Result: PASS. Each request creates one mocked GitHub issue and records its assigned link and supplied summary.
