@@ -138,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="repository path this task is about, recorded as `source:` (upsert); "
         "a sweep finding names its primary file here, not under --spec",
     )
-    parser.add_argument("--summary", default="", help="one-paragraph summary (upsert)")
+    parser.add_argument("--summary", help="one-paragraph summary (omit to keep an existing index summary)")
     parser.add_argument(
         "--evidence", action="append", default=[],
         help="evidence line (upsert); repeatable",
@@ -325,7 +325,7 @@ def _dispatch(args, config, registry: Registry, apply_writes: bool):
                 kind=args.kind or "task",
                 spec_path=args.spec,
                 source_path=args.source,
-                summary=args.summary,
+                summary=args.summary or "",
                 evidence=tuple(args.evidence),
                 acceptance_criteria=tuple(args.criterion),
                 reproduction=tuple(args.reproduction),
@@ -334,7 +334,7 @@ def _dispatch(args, config, registry: Registry, apply_writes: bool):
             )
         except TaskModelError as exc:
             return (f"task-registry: {exc}", 2)
-        lines, code = upsert_task(registry, task, apply_writes)
+        lines, code = upsert_task(registry, task, apply_writes, keep_summary=args.summary is None)
         return ("\n".join(lines), code)
     if command == "doctor":
         return _doctor(registry, args.config_fault), (1 if args.config_fault else 0)

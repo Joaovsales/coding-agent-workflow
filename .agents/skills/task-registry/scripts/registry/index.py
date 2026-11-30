@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
-from .model import ExternalRef, Task, TaskModelError
+from .model import DEFAULT_KIND, ExternalRef, Task, TaskModelError
 from .providers import provider_for_url, reference_label
 
 #: Status box characters. `[ ]` and `[x]` are the pre-existing convention; the
@@ -108,6 +108,12 @@ class IndexRow:
     raw: str
     legacy: bool  # no stable ID present in the source row
     indent: str = ""  # leading whitespace, so a rewrite preserves nesting
+
+
+@dataclass(frozen=True)
+class IndexRefresh:
+    original: Optional[str]
+    replacement: str
 
 
 class TaskIndex:
@@ -226,6 +232,74 @@ class TaskIndex:
 
     def replace_row(self, line: int, new_text: str) -> None:
         self._replacements[line] = new_text
+
+    def _row_source(self, row: IndexRow) -> str:
+        return "\n".join(self._lines[row.line - 1 : row.end_line])
+
+    def plan_refresh(self, row: Optional[IndexRow], task: Task, *, keep_summary: bool) -> IndexRefresh:
+        """Return the unchanged row or the validated projection for an update."""
+        old = row.task if row else None
+        original = self._row_source(row) if row else None
+        retained = keep_summary and old is not None
+        expected_summary = old.summary if retained else _row_prose(task.summary)
+        title = _row_title(task.title)
+        if original is not None and (
+            old.status == task.status
+            and old.kind in (DEFAULT_KIND, task.kind)
+            and old.summary == expected_summary
+            and old.title in (task.title, title)
+            and old.external == task.external
+            and old.depends_on == task.depends_on
+        ):
+            return IndexRefresh(original, original)
+
+        inline = expected_summary
+        continuation = ""
+        if old is not None and old.summary == expected_summary:
+            detail, _ = _continuation_lines(self._lines, row.line - 1, len(row.indent))
+            if detail:
+                inline = inline[: -len(" ".join(detail))].rstrip()
+                continuation = "\n" + "\n".join(self._lines[row.line : row.end_line])
+        # Render metadata first so the parser consumes it before any
+        # lookalike syntax in the summary.
+        replacement = render_row(task.with_(summary=""), row.indent if row else "")
+        if inline:
+            replacement += f" — {inline}"
+        replacement += continuation
+
+        candidate = TaskIndex(self.path, replacement, self.relative_path)
+        parsed = candidate.by_id(task.id)
+        if not candidate.problems and len(candidate.rows) == 1 and parsed is not None:
+            actual = parsed.task
+            if (actual.title, actual.kind, actual.status, actual.external, actual.depends_on, actual.summary) == (
+                title, DEFAULT_KIND, task.status, task.external, task.depends_on, expected_summary
+            ):
+                return IndexRefresh(original, replacement)
+
+        reason = candidate.problems[0].message if candidate.problems else "projected fields do not round-trip"
+        retry = "adjust --summary or the changed fields"
+        if retained:
+            retry = "supply a shorter --summary or adjust the changed fields"
+        where = f"{self.relative_path}:{row.line}" if row else self.relative_path
+        raise IndexUnreadable(
+            f"{where}: cannot refresh {task.id}: {reason}; {retry} before retrying"
+        )
+
+    def apply_refresh(self, task_id: str, plan: IndexRefresh) -> str:
+        row = self.by_id(task_id)
+        if (self._row_source(row) if row else None) != plan.original:
+            raise IndexUnreadable(
+                f"{self.relative_path}: provider write for {task_id} succeeded, but its index row "
+                "changed during the write; inspect the row before retrying"
+            )
+        if row is None:
+            self._lines.append(plan.replacement)
+            self.save()
+            return "row added"
+        if plan.original != plan.replacement:
+            self.replace_row(row.line, plan.replacement)
+            self.save()
+        return "row refreshed"
 
     def append_row(self, task: Task) -> None:
         self._lines.append(render_row(task))
@@ -367,12 +441,9 @@ def _legacy_publish_error(cleaned: str, title: str, summary: str) -> Optional[Pu
 
 
 def render_row(task: Task, indent: str = "", include_kind: bool = False) -> str:
-    """Render the canonical compact row. This is the only row shape we emit."""
+    """Render a compact row, with any supplied summary before the link."""
     box = STATUS_TO_BOX.get(task.status, " ")
-    # A '->' before the summary separator reads as the legacy delimiter, so a title
-    # quoting it would write a row its own reader refuses. Prose arrows are '→'.
-    title = ARROW_SPLIT.sub("→", _row_prose(task.title, MAX_ROW_TITLE_CHARS))
-    parts = [f"{indent}- [{box}] {title}"]
+    parts = [f"{indent}- [{box}] {_row_title(task.title)}"]
     if task.id:
         parts.append(f"<!-- task-id: {task.id} -->")
     if include_kind:
@@ -385,6 +456,11 @@ def render_row(task: Task, indent: str = "", include_kind: bool = False) -> str:
     if task.depends_on:
         parts.append(f"(blocked-by: {', '.join(task.depends_on)})")
     return " ".join(parts)
+
+
+def _row_title(title: str) -> str:
+    # Before the summary separator, '->' would read as the legacy delimiter.
+    return ARROW_SPLIT.sub("→", _row_prose(title, MAX_ROW_TITLE_CHARS))
 
 
 def _row_prose(text: str, limit: int = 120) -> str:

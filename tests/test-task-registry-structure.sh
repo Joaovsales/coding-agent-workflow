@@ -101,11 +101,8 @@ for retired in collect_problems row_text replace_line; do
   assert_sweep_empty "Cut 2: index.py no longer carries the sync-only helper $retired" "$cut2_control" -- \
     grep -n "def $retired" -- "$SCRIPTS/registry/index.py"
 done
-# `_published_ref` reads the link row that `_sync_index` writes. Deleting the
-# write while keeping the read would re-open the duplicate-issue bug the read
-# exists to prevent, so the pair is pinned together rather than one at a time.
-assert_file_contains "$SCRIPTS/registry/upsert.py" "def _published_ref" \
-  "Cut 2: upsert still remembers where a task was published"
+# The provider contract suite exercises the persisted link across an approved
+# rerun. Keep the index writer here and test link retention through the CLI.
 assert_file_contains "$SCRIPTS/registry/upsert.py" "def _sync_index" \
   "Cut 2: upsert still writes the row that memory is read from"
 
@@ -198,7 +195,7 @@ bad_dry="$(reg upsert dup.target --repo "$F_BAD" --title 'Broken row' 2>&1)"; ba
 assert_eq "1" "$bad_dry_code" "Malformed index: the dry run refuses too, not only --apply"
 
 # The ordering AC-19 actually states, on the only path that writes to a provider.
-# The local fixture above cannot catch this: it refuses via `_published_ref`,
+# The local fixture above cannot catch this: it refuses via the link lookup,
 # which the external path skips.
 F_BADGH="$(registry_repo)"
 install_gh_mock "$F_BADGH"; write_github_config "$F_BADGH"; git_init_github_remote "$F_BADGH"

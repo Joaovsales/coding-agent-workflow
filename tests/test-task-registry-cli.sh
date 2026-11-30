@@ -517,4 +517,157 @@ assert_contains "$comment_rerun" "row refreshed" \
 fi
 end_case
 
+if begin_case "12. Upsert existing summaries and GitHub creation"; then
+F_REFRESH="$(registry_project)"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Original' --apply >/dev/null
+index="$F_REFRESH/tasks/todo.md"
+detail="$F_REFRESH/tasks/details/keep.summary.md"
+long_summary="$(printf '%140s' x | tr ' ' 's')"
+printf '* [ ] Original <!-- task-id: keep.summary --> — %s ([keep.summary](tasks/details/keep.summary.md))\r\n  continuation  spacing\r\n' \
+  "$long_summary" > "$index"
+cp "$index" "$F_REFRESH/unchanged"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Original' --apply >/dev/null
+cmp -s "$index" "$F_REFRESH/unchanged"
+assert_eq "0" "$?" "upsert omitted: unchanged legacy row retains its exact bytes"
+
+refresh_out="$(reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed' --apply 2>&1)"
+assert_eq "0" "$?" "upsert omitted: changing the title refreshes the existing row"
+assert_contains "$refresh_out" "updated keep.summary" "upsert omitted: writes the existing local task"
+assert_file_contains "$index" "— $long_summary" "upsert omitted: keeps the full inline summary"
+assert_file_contains "$index" "  continuation  spacing" "upsert omitted: retains continuation detail"
+assert_file_contains "$detail" "# Renamed" "upsert omitted: updates the provider title"
+
+printf '* [x] Renamed <!-- task-id: keep.summary --> — %s ([keep.summary](tasks/details/keep.summary.md))\n  continuation  spacing\n' \
+  "$long_summary" > "$index"
+sed -i.bak 's/^- status: open/- status: done/' "$detail"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed' --apply >/dev/null
+assert_file_contains "$index" "- [ ] Renamed" "upsert omitted: reopens the existing row"
+assert_file_contains "$index" "— $long_summary" "upsert omitted: reopening retains its summary"
+assert_file_contains "$index" "](tasks/details/keep.summary.md)) — " \
+  "upsert omitted: reopening uses the same layout as other changes"
+
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed' --summary 'Replacement' --apply >/dev/null
+assert_file_contains "$index" "— Replacement" "upsert explicit: replaces the summary"
+assert_eq "0" "$(grep -c 'continuation' "$index")" "upsert explicit: replaces continuation detail"
+printf '* [ ] Renamed <!-- task-id: keep.summary --> — Replacement ([keep.summary](tasks/details/keep.summary.md))\r\n' > "$index"
+cp "$index" "$F_REFRESH/unchanged"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed' --summary 'Replacement' --apply >/dev/null
+cmp -s "$index" "$F_REFRESH/unchanged"
+assert_eq "0" "$?" "upsert explicit: the same index projection retains the original bytes"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed again' --apply >/dev/null
+cp "$index" "$F_REFRESH/omitted"
+cp "$F_REFRESH/unchanged" "$index"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed again' --summary 'Replacement' --apply >/dev/null
+cmp -s "$index" "$F_REFRESH/omitted"
+assert_eq "0" "$?" "upsert: equivalent changed rows use the same layout"
+printf '* [ ] Renamed <!-- task-id: keep.summary --> — Inline ([keep.summary](tasks/details/keep.summary.md))\n  continuation\n' > "$index"
+cp "$index" "$F_REFRESH/unchanged"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed again' --apply >/dev/null
+cp "$index" "$F_REFRESH/omitted"
+cp "$F_REFRESH/unchanged" "$index"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed again' --summary 'Inline continuation' --apply >/dev/null
+cmp -s "$index" "$F_REFRESH/omitted"
+assert_eq "0" "$?" "upsert: equivalent changed rows retain the same continuation layout"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Renamed again' --summary '' --apply >/dev/null
+assert_eq "0" "$(grep -c 'Inline\|continuation' "$index")" "upsert explicit empty: clears the index summary"
+
+printf '# Plan\n' > "$index"
+cp "$detail" "$F_REFRESH/detail-before"
+preview="$(reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Left — Right' --summary 'Kept prose' --dry-run 2>&1)"
+assert_eq "1" "$?" "upsert provider-only update: preview refuses an ambiguous title"
+apply="$(reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Left — Right' --summary 'Kept prose' --apply 2>&1)"
+assert_eq "1" "$?" "upsert provider-only update: apply refuses an ambiguous title"
+assert_eq "$preview" "$apply" "upsert provider-only update: refuses identically in preview and apply"
+assert_eq "# Plan" "$(cat "$index")" "upsert provider-only update: refusal appends no index row"
+cmp -s "$detail" "$F_REFRESH/detail-before"
+assert_eq "0" "$?" "upsert provider-only update: refusal leaves the provider untouched"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Left and right' --summary 'Kept prose' --apply >/dev/null
+assert_file_contains "$index" "— Kept prose" "upsert provider-only update: a valid projection restores its index row"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Left and right' --kind bug --apply >/dev/null
+sed -i.bak 's/<!-- task-id: keep.summary -->/<!-- task-id: keep.summary --> <!-- task-kind: bug -->/' "$index"
+cp "$index" "$F_REFRESH/unchanged-kind"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Left and right' --apply >/dev/null
+cmp -s "$index" "$F_REFRESH/unchanged-kind"
+assert_eq "0" "$?" "upsert: a matching legacy kind keeps the unchanged row intact"
+reg upsert keep.summary --repo "$F_REFRESH" --provider local --title 'Left and right' --kind feature --apply >/dev/null
+assert_eq "0" "$(grep -c 'task-kind:' "$index")" "upsert: a kind change removes the stale legacy marker"
+assert_file_contains "$index" "— Kept prose" "upsert: dropping the stale marker retains the summary"
+
+F_PUBLICATION="$(registry_repo)"
+write_github_config "$F_PUBLICATION"
+install_gh_mock "$F_PUBLICATION"
+git_init_github_remote "$F_PUBLICATION"
+fixture_github() {
+  PATH="$F_PUBLICATION/bin:$PATH" GH_MOCK_DIR="$F_PUBLICATION/ghdata" \
+    GH_MOCK_LOG="$F_PUBLICATION/gh.log" GH_CONFIG_DIR="$F_PUBLICATION/gh-config" \
+    reg upsert "$@" --repo "$F_PUBLICATION" --provider github
+}
+index="$F_PUBLICATION/tasks/todo.md"
+ref='([#42](https://github.com/fixture-owner/fixture-repo/issues/42))'
+printf -- '- [~] Morph live grid recipe <!-- task-id: recipe.morph-live-grid --> — Keep the index prose %s (blocked-by: recipe.color-lut)\n' \
+  "$ref" > "$index"
+fixture_github recipe.morph-live-grid --title 'Renamed grid' --kind feature --apply >/dev/null
+assert_file_contains "$index" "Renamed grid" "upsert GitHub update: renders the changed title"
+assert_file_contains "$index" "— Keep the index prose" "upsert GitHub update: preserves the omitted summary"
+assert_file_contains "$F_PUBLICATION/gh.log" "PATCH" "upsert GitHub update: updates the existing issue"
+
+"$PY" - "$index" "$ref" <<'PY'
+import sys
+
+prefix = " Renamed grid <!-- task-id: recipe.morph-live-grid --> — "
+suffix = f" {sys.argv[2]} (blocked-by: recipe.color-lut)"
+with open(sys.argv[1], "w", encoding="utf-8") as index:
+    index.write("- [~]" + prefix + "s" * (60_000 - len(prefix) - len(suffix)) + suffix + "\n")
+PY
+cp "$index" "$F_PUBLICATION/before"
+: > "$F_PUBLICATION/gh.log"
+preview="$(fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --dry-run 2>&1)"
+assert_eq "1" "$?" "upsert oversized update: preview refuses"
+apply="$(fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --apply 2>&1)"
+assert_eq "1" "$?" "upsert oversized update: apply refuses"
+assert_eq "$preview" "$apply" "upsert oversized update: preview and apply report the same diagnostic"
+assert_contains "$apply" "60000-character publish limit" "upsert oversized update: names the boundary"
+assert_contains "$apply" "supply a shorter --summary" "upsert oversized update: names a recovery"
+assert_eq "0" "$(grep -Ec 'POST|PATCH|DELETE|PUT' "$F_PUBLICATION/gh.log")" \
+  "upsert oversized update: no GitHub write follows refusal"
+cmp -s "$index" "$F_PUBLICATION/before"
+assert_eq "0" "$?" "upsert oversized update: index is untouched"
+
+tracking="$F_PUBLICATION/docs/task-tracking.md"
+sed -i.bak 's/require_write_approval = false/require_write_approval = true/' "$tracking"
+fallback_title='A much longer title used to exercise the index limit when approval-gated publication falls back to local'
+fallback_preview="$(fixture_github recipe.morph-live-grid --title "$fallback_title" --dry-run 2>&1)"
+assert_eq "1" "$?" "upsert oversized fallback: preview refuses"
+fallback_apply="$(fixture_github recipe.morph-live-grid --title "$fallback_title" --apply 2>&1)"
+assert_eq "1" "$?" "upsert oversized fallback: apply refuses"
+assert_eq "$fallback_preview" "$fallback_apply" "upsert oversized fallback: refusal agrees"
+assert_file_absent "$F_PUBLICATION/tasks/details/recipe.morph-live-grid.md" \
+  "upsert oversized fallback: refusal creates no local detail"
+cmp -s "$index" "$F_PUBLICATION/before"
+assert_eq "0" "$?" "upsert oversized fallback: index is untouched"
+
+mv "$tracking.bak" "$tracking"
+fixture_github recipe.morph-live-grid --title 'A longer grid title' --kind feature --summary 'Shorter summary' --apply >/dev/null
+assert_file_contains "$index" "— Shorter summary" "upsert oversized update: explicit replacement can recover"
+sed -i.bak 's/require_write_approval = false/require_write_approval = true/' "$tracking"
+fallback_apply="$(fixture_github recipe.morph-live-grid --title 'Pending grid title' --apply 2>&1)"
+assert_eq "0" "$?" "upsert fallback: refreshes the already-linked task locally"
+assert_contains "$fallback_apply" "external publication pending" "upsert fallback: reports pending publication"
+assert_file_contains "$index" "$ref — Shorter summary" "upsert fallback: keeps the existing issue link and summary"
+mv "$tracking.bak" "$tracking"
+printf -- '- [ ] Prewritten <!-- task-id: new.prewritten --> — draft summary\n' >> "$index"
+for id in new.fresh new.prewritten; do
+  preview="$(fixture_github "$id" --title 'New issue' --summary 'Publication summary' --dry-run 2>&1)"
+  assert_contains "$preview" "would create $id" "upsert $id: previews issue creation"
+  apply="$(fixture_github "$id" --title 'New issue' --summary 'Publication summary' --apply 2>&1)"
+  assert_eq "0" "$?" "upsert $id: creates the new GitHub issue"
+  assert_contains "$apply" "created $id" "upsert $id: reports provider creation"
+  assert_eq "1" "$(grep -Fc "task-id: $id --> — Publication summary ([#" "$index")" \
+    "upsert $id: one row holds the supplied summary and new issue link"
+done
+assert_eq "2" "$(grep -Ec 'POST .*fixture-repo/issues([[:space:]]|$)' "$F_PUBLICATION/gh.log")" \
+  "upsert new issues: one creation each for the fresh and prewritten rows"
+fi
+end_case
+
 finish
