@@ -131,6 +131,12 @@ printf '\n--- transitions: pr ---\n'
 run_case "pr-number" \
   '{"phase":"pr","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"pr":17}' "action mergeability"
+run_case "pr-number-replaced" \
+  '{"phase":"pr","pr_open":true,"pr":17,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
+  '{"pr":18}' "action mergeability"
+assert_eq "action mark-draft reason=mergeable unknown pr=18" \
+  "$("$PY" "$CLOSURE" step --state "$TMP/state_pr-number-replaced.json" --observe '{"mergeable":"unknown"}')" \
+  "pr-sync: drafting targets the replacement PR"
 run_case "pr-failed" \
   '{"phase":"pr","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"pr":"failed"}' "terminal stopped state=pr reason=pr-sync failed"

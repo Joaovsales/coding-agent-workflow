@@ -338,6 +338,8 @@ def _dispatch_action(to_phase: str, obs: Dict[str, Any], from_phase: str, state:
     # The PR exists once pr-sync reported its number, not when pr-sync starts.
     if from_phase == "pr":
         state["pr_open"] = True
+        if "pr" in state:
+            state["pr"] = obs["pr"]
     if to_phase == "gate":
         state["gated"] = True
     if to_phase == "approve":
