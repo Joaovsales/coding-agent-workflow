@@ -43,6 +43,8 @@ run_case "receipt-record-only" "$D0" \
   '{"receipt":"record-only","base":"abc123","target_base":"abc123"}' "action run-suite"
 run_case "receipt-record-only-wrong-target" "$D0" \
   '{"receipt":"record-only","base":"abc123","target_base":"def456"}' "terminal stopped state=receipt reason=record-only base mismatch"
+run_case "receipt-record-only-wrong-open-target" "$D0" \
+  '{"receipt":"record-only","base":"abc123","target_base":"def456","pr":17}' "action mark-draft reason=record-only base mismatch"
 run_case "receipt-record-only-unknown-target" "$D0" \
   '{"receipt":"record-only","base":"abc123"}' "terminal stopped state=receipt reason=record-only base mismatch"
 run_case "receipt-stale-full-not-gated" \

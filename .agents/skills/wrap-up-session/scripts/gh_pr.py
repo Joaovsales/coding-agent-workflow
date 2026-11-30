@@ -233,7 +233,7 @@ def cmd_create(args: argparse.Namespace) -> int:
 
 def cmd_view(args: argparse.Namespace) -> int:
     slug = repo_slug()
-    number = as_pr_number(args.target)
+    number = None if args.open else as_pr_number(args.target)
     pull = read_pull(slug, number) if number else find_pull(slug, args.target, "open" if args.open else "all")
     fields = [field.strip() for field in args.json.split(",") if field.strip()]
     unknown = [field for field in fields if field not in VIEW_FIELDS]
@@ -332,7 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     view = commands.add_parser("view", help="read a pull request by number or head branch")
     view.add_argument("target")
-    view.add_argument("--open", action="store_true", help="when looking up a head branch, select only open pull requests")
+    view.add_argument("--open", action="store_true", help="treat the target as a head branch and find its open pull request")
     view.add_argument("--json", required=True, help="comma-separated: " + ",".join(VIEW_FIELDS))
     view.add_argument("-q", "--query", help="print one field's bare value, e.g. -q .url")
     view.set_defaults(run=cmd_view)

@@ -36,7 +36,7 @@ Observation shapes (one dict key per phase, JSON on --observe; `ci` also takes
 the `mergeable` shapes, since watch-ci re-reads mergeability before it reports):
 
     receipt:   {"receipt": "valid"|"hold"} | {"receipt": "stale", "scope": "delta"|"full"}
-             | {"receipt": "record-only", "base": "<receipt SHA>", "target_base": "<PR merge-base SHA>"}
+             | {"receipt": "record-only", "base": "<receipt SHA>", "target_base": "<PR merge-base SHA>", "pr": <open PR number, if any>}
     gate:      {"gate": "GO"|"HOLD-approved"|"HOLD"|"STOP"|"none"}
     approve:   {"approve": "approved"|"declined"}
     suite:     {"suite": "green"|"red"|"blocked"}
@@ -373,6 +373,8 @@ def step(state_path: str, observe_json: str) -> str:
     row = find_row(state["phase"], obs, state)
     if row is None:
         raise ClosureError(f"closure: observation {observe_json} not valid in phase {state['phase']}")
+    if state["phase"] == "receipt" and obs.get("receipt") == "record-only" and type(obs.get("pr")) is int and obs["pr"] > 0:
+        state["pr_open"] = True
     line = apply_row(row, obs, state)
     save_state(state_path, state)
     return line
