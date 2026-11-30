@@ -1,5 +1,5 @@
 #!/bin/bash
-# tests/test-citations.sh — every `<file>` § *<Heading>* citation resolves.
+# tests/test-citations.sh — every file or skill section citation resolves.
 #
 # WHY THIS EXISTS
 #
@@ -12,11 +12,13 @@
 # dead pointer, and nothing else notices — the skill still runs, it just sends
 # the agent to a section that is not there.
 #
-# The citation form is fixed (spec § Component contracts, "Reference files"):
+# The checker recognizes file citations (spec § Component contracts,
+# "Reference files") and skill citations:
 #
 #   `<path>.md` § *<Heading>*
+#   `/<skill>` § *<Heading>*  →  .agents/skills/<skill>/SKILL.md
 #
-# and it resolves when <path> exists and holds a `## <Heading>` or
+# The target must exist and hold a `## <Heading>` or
 # `### <Heading>` line — or a line that opens with a bold `**<Heading>**` or
 # `**<Heading>.**` label, the shape the AGENTS.md block's Core Principles use
 # for their sub-rules (Observability Discipline, No Silent Failures, Code Graph
@@ -25,7 +27,7 @@
 # straddle a line break.
 #
 # Scope: every Markdown file under .agents/ and .claude/agents/, plus AGENTS.md
-# — the files the spec names as citing sites. Paths are resolved from the repo
+# — the files the spec names as citing sites. File paths resolve from the repo
 # root first, then relative to the citing file's directory (a skill citing its
 # own references/x.md). Placeholders (`<`, `*`, `?` in the path) are skipped:
 # they are templates for the reader to fill, not pointers.
@@ -34,11 +36,13 @@
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-report="$("$TEST_PYTHON" - <<'PY'
-import re, sys
+scan_citations() (
+cd "$1" || exit
+"$TEST_PYTHON" - <<'PY'
+import re
 from pathlib import Path
 
-CITE = re.compile(r"`([^`\n]+\.md)` § \*([^*]+?)\*")
+CITE = re.compile(r"`([^`\n]+\.md|/[a-z0-9-]+)` § \*([^*]+?)\*")
 HEADING = re.compile(r"^#{2,3} (.+?)\s*$|^\*\*([^*\n]+?)\.?\*\*", re.M)
 
 def collapse(s):
@@ -62,7 +66,10 @@ for f in files:
         if any(ch in target for ch in "<*?"):
             continue
         count += 1
-        candidates = [Path(target), f.parent / target]
+        if target.endswith(".md"):
+            candidates = [Path(target), f.parent / target]
+        else:
+            candidates = [Path(".agents/skills") / target[1:] / "SKILL.md"]
         found = next((c for c in candidates if c.is_file()), None)
         line = text.count("\n", 0, m.start()) + 1
         if found is None:
@@ -72,7 +79,35 @@ for f in files:
             print(f"FAIL {f.as_posix()}:{line} cites `{target}` § *{heading}* — no such heading in {found.as_posix()}")
 print(f"COUNT {count}")
 PY
+)
+
+fixture="$(fixture_dir)"
+mkdir -p "$fixture/.agents/skills/citation-example"
+cat > "$fixture/.agents/skills/citation-example/SKILL.md" <<'MD'
+## Main heading
+### 5. A wrapped heading
+**Bold label.** More text.
+MD
+cat > "$fixture/.agents/skills/citation-example/guide.md" <<'MD'
+`/citation-example` § *5. A
+wrapped heading*
+`/citation-example` § *Missing heading*
+`/missing-skill` § *Main heading*
+`SKILL.md` § *Bold label*
+MD
+cat > "$fixture/AGENTS.md" <<'MD'
+`.agents/skills/citation-example/SKILL.md` § *Main heading*
+MD
+expected="$(cat <<'REPORT'
+FAIL .agents/skills/citation-example/guide.md:3 cites `/citation-example` § *Missing heading* — no such heading in .agents/skills/citation-example/SKILL.md
+FAIL .agents/skills/citation-example/guide.md:4 cites `/missing-skill` § *Main heading* — file not found
+COUNT 5
+REPORT
 )"
+assert_eq "$expected" "$(scan_citations "$fixture" | tr -d '\r')" \
+  "Citations: scanner resolves valid skill and path citations and reports invalid skill citations"
+
+report="$(scan_citations "$REPO")"
 
 failures="$(printf '%s\n' "$report" | grep '^FAIL' || true)"
 count="$(printf '%s\n' "$report" | sed -n 's/^COUNT //p')"
@@ -84,8 +119,7 @@ assert_eq "yes" "$([ "${count:-0}" -ge 20 ] && echo yes || echo "no ($count foun
   "Citations: scanner found at least 20 § citations (not a no-op)"
 
 assert_eq "" "$failures" \
-  "Citations: every \`<file>\` § *<Heading>* citation resolves to a heading in that file
-${failures}"
+  "Citations: every file or skill section citation resolves"
 
 # The three reference files exist with their fixed heading sets, in order
 # (spec § Data models, "Reference files — fixed headings").
