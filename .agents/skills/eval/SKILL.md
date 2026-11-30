@@ -118,9 +118,11 @@ tuning round, and the tuned variant.
    `split: fingerprint <hex>` (`fingerprint` in JSON output). The orchestrator,
    before dispatching any tuning, records `Manifest fingerprint: <hex>` in the
    eval report header outside the tuning agent's write surface. Keep the
-   manifest with the evidence; never ask the tuning agent to recompute the
-   expected fingerprint. Tune the candidate on the tuning prompts only — never
-   tune on the holdout, and never read a holdout output until the variant is frozen.
+   manifest with the evidence outside the tuning agent's working directory, in
+   a location the agent cannot read. Omit the manifest from the tuning brief.
+   Never ask the tuning agent to recompute the expected fingerprint. Tune the
+   candidate on the tuning prompts only — never tune on the holdout, and never
+   read a holdout output until the variant is frozen.
 3. Every prompt to all three arms, N >= 2 per arm.
 4. Interleave the arms' outputs into **one** judge prompt under sanitized
    labels. Judge on a stronger tier than the candidates (Ceiling judging
@@ -135,6 +137,7 @@ tuning round, and the tuned variant.
    any of its runs did not report one. Promote only on `Verdict: promote`:
    the candidate's holdout mean beats both `unchanged` and `previous`. A
    tuning-set win with a holdout loss is a reject.
+   An orchestrator that rewrites its own recorded fingerprint is out of scope.
 6. Report cost beside lift. A variant that wins by 5% for 3x the tokens lost.
    When publishing results, include the same recorded manifest fingerprint in
    the PR body.

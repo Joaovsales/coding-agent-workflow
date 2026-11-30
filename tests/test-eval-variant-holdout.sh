@@ -301,4 +301,9 @@ assert_file_contains "$SKILL" "Verdict: promote" "SKILL.md: Mode B promotes only
 assert_file_contains "$SKILL" "Manifest fingerprint:" "SKILL.md: the orchestrator records the fingerprint in the report header"
 assert_prose_contains "$SKILL" "before dispatching any tuning" "SKILL.md: the fingerprint is retained before tuning starts"
 
+sed -n '/^## Mode B /,/^## Mode C /p' "$SKILL" > "$TMP/mode-b.md"
+assert_prose_contains "$TMP/mode-b.md" "An orchestrator that rewrites its own recorded fingerprint is out of scope" "Mode B: states the fingerprint trust boundary"
+assert_prose_contains "$TMP/mode-b.md" "outside the tuning agent's working directory, in a location the agent cannot read" "Mode B: keeps the manifest out of the tuning agent's files"
+assert_prose_contains "$TMP/mode-b.md" "Omit the manifest from the tuning brief" "Mode B: keeps the manifest out of the tuning brief"
+
 finish
