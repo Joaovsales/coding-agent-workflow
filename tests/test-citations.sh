@@ -97,9 +97,9 @@ check_headings() {  # check_headings <file> <heading>...
 }
 check_headings .agents/references/finding-model.md \
   "Four axes" "Emission format" "Expected load" "Confidence anchors" "Gates" \
-  "Deferrals" "Resolving an anchor-75 finding" "Independence Accounting"
+  "Deferrals" "Resolving an anchor-75 finding"
 check_headings .agents/references/review-dispatch-contract.md \
-  "The seven items" "Empty is not absent" "Bounded items" "Repo-survey dispatch" \
+  "The seven items" "Fresh context, never a fork" "Empty is not absent" "Bounded items" "Repo-survey dispatch" \
   "Share intent, withhold conclusions"
 check_headings .agents/references/model-routing.md \
   "Tiers" "Ceiling" "Floors" "Agents" "Rules"

@@ -323,14 +323,21 @@ assert_sweep_empty "BannedConstruct: no skill has a load-time !\`cmd\` pre-resol
 # worktree whose files were authored with LF and fails on a fresh clone of the same
 # commit -- which is exactly what it did.
 
-assert_file_contains ".agents/references/finding-model.md" "## Independence Accounting" \
-  "M1: finding-model.md has an Independence Accounting section"
-assert_contains "$(flatten .agents/references/finding-model.md)" "separately dispatched contexts" \
-  "M1: finding-model.md requires separately dispatched contexts for corroboration"
+# specs/single-fresh-reviewer.md AC5: agreement promotion and its accounting are
+# gone; verification is the only promotion, and the taxonomy says so.
+assert_file_not_matches ".agents/references/finding-model.md" '^## Independence Accounting' \
+  "M1: finding-model.md has no Independence Accounting section"
+assert_contains "$(flatten .agents/references/finding-model.md)" "Verification is the only promotion" \
+  "M1: finding-model.md makes verification the only promotion"
+printf 'see finding-model.md § *Independence Accounting* and § *Dispatch Disclosure*\n' > "$SWEEP_CTL/independence.md"
+assert_sweep_empty "M1: nothing under .agents, .claude/agents or AGENTS.md cites Independence Accounting or Dispatch Disclosure" \
+  "$SWEEP_CTL/independence.md" -- grep -rnE 'Independence Accounting|Dispatch Disclosure' -- .agents .claude/agents AGENTS.md
 
 taxonomy="$(sed -n '/^## Review Gate Taxonomy/,/^## Core Principles/p' AGENTS.md | tr -d '\r' | tr '\n' ' ' | tr -s ' ')"
-assert_contains "$taxonomy" "Independence Accounting" \
-  "M1: Review Gate Taxonomy cross-references Independence Accounting"
+assert_contains "$taxonomy" "agreement between reviewers promotes nothing" \
+  "M1: Review Gate Taxonomy states that agreement promotes nothing"
+assert_contains "$taxonomy" "a fork is never a reviewer" \
+  "M1: Review Gate Taxonomy forbids forks as reviewers"
 assert_contains "$taxonomy" "Finding Model" \
   "M1: Review Gate Taxonomy cross-references the Finding Model"
 
@@ -395,28 +402,28 @@ for copy in "| \`100\` |" "| \`75\` |" "| \`50\` |" "demotes" "more conservative
     "M2: quality-gate § Finding Model does not restate finding-model.md ('$copy')"
 done
 
-# /quality-gate must disclose whether its passes were dispatched or ran inline,
-# and must not promote on same-context agreement. `wrap-up-session` carries no
-# Dispatch Disclosure requirement of its own since #188 -- it reuses the gate's
-# receipt rather than running a review pass, so there is nothing here for it to
-# disclose.
-for f in .agents/skills/quality-gate/SKILL.md; do
-  assert_file_contains "$f" "Dispatch Disclosure" \
-    "M1: $f carries a Dispatch Disclosure requirement"
-  assert_file_contains "$f" "Review independence:" \
-    "M1: $f emits the independence line in its output block"
+# /quality-gate reviews in one fresh context (specs/single-fresh-reviewer.md
+# AC1-AC3): it mints the nonce, forbids a fork, and lets an inline review through
+# only at HOLD, for the owner to approve.
+QG_FLAT="$(flatten .agents/skills/quality-gate/SKILL.md)"
+for token in "receipt.py nonce" "A fork is never a reviewer" "### 1.5 Inline review" \
+             "only the owner's \`receipt.py approve\` makes it valid" "Never approve it yourself" \
+             "(lens: <name>)" "even when it reports \`none\`" "### 1.4 Depth knob: a second pass" \
+             "deduplicate them" "Two passes are the most the receipt accepts" \
+             "runs only when Phase 2 disputed one" "UPHOLD" "REJECT" "Never pass \`subagent_type: fork\`"; do
+  assert_contains "$QG_FLAT" "$token" "M1: /quality-gate says '$token'"
 done
+assert_not_contains "$QG_FLAT" "Review independence:" "M1: /quality-gate no longer emits an independence line"
 
-# /software-design-expert-review dispatches its reviewer per file-batch, so its
-# independence question is batching, not dispatch-vs-inline. Two batches naming the
-# same file:line corroborate; two lenses inside one batch do not. It must also stop
-# telling the agent to emit the old single-axis format -- that instruction would
-# override the persona and degrade every finding to anchor 50.
+# /software-design-expert-review states how it ran, and promotes nothing on
+# agreement between batches. It must also stop telling the agent to emit the old
+# single-axis format -- that instruction would override the persona and degrade
+# every finding to anchor 50.
 for f in .agents/skills/software-design-expert-review/SKILL.md; do
-  assert_file_contains "$f" "Review independence:" \
-    "M1: $f emits the independence line in its output block"
-  assert_contains "$(flatten "$f")" "separately dispatched" \
-    "M1: $f promotes only on separately dispatched batches"
+  assert_file_contains "$f" "Review dispatch:" \
+    "M1: $f emits the dispatch line in its output block"
+  assert_contains "$(flatten "$f")" "agreement promotes nothing" \
+    "M1: $f promotes nothing on agreement between batches"
   assert_false "M2: $f must not instruct the agent to emit single-axis findings" \
     -- grep -qF 'format only."' "$f"
 done
@@ -1301,6 +1308,47 @@ for token in 'run_ledger.py record --branch' '--slice "<n> attempts=<k> <Outcome
              'a final human decision is never overwritten' 'never 0' 'run_ledger.py stats'; do
   assert_file_contains .agents/skills/build/references/run-ledger.md "$token" "run ledger: the reference contains '$token'"
 done
+# #504: Phase 6 was the only writer and the fix lane plus every producer routine
+# never reach it, so a repository could open pull requests forever with an empty
+# ledger. /wrap-up-session -- the one step every lane runs -- records the run too,
+# adding the --pr the build could not know, and both call sites take the base
+# from one stated derivation: derived twice, it mints a second run id for the
+# same work and doubles every count. Totals staying unknown until #457's
+# merge-time decide is the fact the docs must keep saying, not one they may
+# paper over.
+RD_REF=.agents/skills/build/references/run-ledger.md
+WRAP_SKILL=.agents/skills/wrap-up-session/SKILL.md
+BASE_DERIVATION='--base "$(git merge-base <base-branch> HEAD)"'
+assert_file_contains "$WRAP_SKILL" 'run_ledger.py record --branch' \
+  "run ledger: /wrap-up-session records the run"
+for token in "$BASE_DERIVATION" 'no `--slice`' 'references/run-ledger.md' '#457'; do
+  assert_file_contains "$WRAP_SKILL" "$token" "run ledger: /wrap-up-session contains '$token'"
+done
+assert_eq "1" "$(grep -c '^## The base' "$RD_REF" | tr -d ' ')" \
+  "run ledger: the base derivation is stated in exactly one section"
+assert_contains "$PHASE6" "$BASE_DERIVATION" \
+  "run ledger: /build Phase 6 passes the one stated base derivation"
+assert_file_contains "$RD_REF" "$BASE_DERIVATION" \
+  "run ledger: the reference carries the derivation it states"
+assert_file_contains .agents/skills/build/references/candidates.md "$BASE_DERIVATION" \
+  "run ledger: candidates.py rank writes into the same run, from the same base"
+assert_false "run ledger: the reference no longer describes the base as an unnamed '<base sha>'" \
+  -- grep -qF -- '--base <build base sha>' "$RD_REF" .agents/skills/build/references/candidates.md
+for token in 'no slices is valid' '#457'; do
+  assert_file_contains "$RD_REF" "$token" "run ledger: the reference contains '$token'"
+done
+assert_contains "$(section_body "$RD_REF" '## `/wrap-up-session` —' '^## ')" 'A run with an empty `slices` list is valid' \
+  "run ledger: the reference states a slice-less run is valid and counted"
+SUPERSEDED="$(flatten "$WRAP_SKILL")"
+assert_precedes "$SUPERSEDED" '### The Pull Request' 'Then record the run' \
+  "run ledger: the record runs after the PR exists, which is where --pr comes from"
+assert_precedes "$SUPERSEDED" 'Then record the run' '### Worktree integration' \
+  "run ledger: the record runs before worktree integration's stop"
+# The step lives inside the PR section, not in a section of its own: the SKILL.md
+# line budget (specs/wrap-up-phases.md AC1) keeps the command here and the
+# derivation in the reference.
+assert_false "run ledger: /wrap-up-session adds no section for the record, keeping its line budget" \
+  -- grep -qE '^### The run record' "$WRAP_SKILL"
 # --- candidates: an opted-in slice runs N Builders (specs/parallel-candidates.md AC5) ---
 # /build names the opt-in line and the open -> dispatch -> rank flow with
 # discard on a stop; the references document the commands and the ledger field.
@@ -1326,11 +1374,9 @@ assert_prose_contains .agents/skills/verify-evidence/SKILL.md \
 assert_prose_contains .agents/skills/verify-evidence/SKILL.md \
   '`not checked: <check> — <reason>`: never as a pass, never omitted' \
   "three outcomes: /verify-evidence names the not-checked wording"
-for token in '"dispatch": "lost", "reason": "<why>"' \
-             '`receipt.py write` refuses `lost` without a `reason`' \
-             '`receipt: not checked phase 5 test-engineer — <reason>`' \
-             'for each ancestor'"'"'s lost review, ending `(inherited from <fp8>)`' \
-             '`lost` with a non-empty `reason`' \
+for token in '`receipt: inline review — <reason>`' \
+             'for each ancestor'"'"'s, ending `(inherited from <fp8>)`' \
+             '`reason` is required when inline' \
              'Each `Not checked:` item reads `not checked: <check> — <reason>`' \
              'a check that did not run is never reported as clean'; do
   assert_prose_contains .agents/skills/quality-gate/SKILL.md "$token" \
@@ -1449,8 +1495,6 @@ assert_not_contains "$ambiguity_phase" 'Touched: <file paths>' \
   "ambiguity: the batch states only what the persisted line records (no Touched: paths)"
 assert_prose_contains .agents/skills/quality-gate/SKILL.md 'the plan block'"'"'s `> [AMBIGUITY]` lines in `tasks/todo.md` when a build persisted them, else this run'"'"'s lines' \
   "ambiguity: /quality-gate's deferral list reads the persisted lines, falling back to this run's"
-assert_prose_contains .agents/skills/quality-gate/SKILL.md '`[AMBIGUITY]` batch from the same source as Phase 4'"'"'s' \
-  "ambiguity: the test-engineer dispatch takes its deferral list from the same source"
 assert_prose_contains .agents/skills/wrap-up-session/references/closure-actions.md 'then any `> [AMBIGUITY]` lines below them' \
   "ambiguity: the PR body's Handovers section carries the persisted lines"
 
@@ -1592,8 +1636,8 @@ assert_file_matches "$QG_SKILL" '^argument-hint: .*--scope <path>.*--parent <fin
   "quality receipt: /quality-gate's argument hint takes --scope and --parent <fingerprint>"
 flat_qg="$(flatten "$QG_SKILL")"
 prev=""
-for heading in "## Phase 1 — " "## Phase 2 — " "## Phase 3 — Security" "## Phase 4 — Design Quality (APOSD)" \
-               "## Phase 5 — Tests" "## Phase 6 — Receipt" "## Output"; do
+for heading in "## Phase 0 — Gate Integrity" "## Phase 1 — Review" "## Phase 2 — Apply and Dispute" "## Phase 3 — Tie-break" \
+               "## Phase 4 — Tests" "## Phase 5 — Receipt" "## Output"; do
   if [ -n "$prev" ]; then
     assert_precedes "$flat_qg" "$prev" "$heading" \
       "quality receipt: '$heading' follows the phase before it"
@@ -1606,20 +1650,21 @@ for token in "receipt.py fingerprint" "untracked" "tasks/**" "--scope"; do
 done
 assert_not_contains "$SCOPE_QG" "git diff --name-only <base>..HEAD" \
   "quality receipt: the gate's file list is no longer the committed diff alone"
-SEC_QG="$(section_body "$QG_SKILL" "## Phase 3 — Security")"
-for token in "/security-scan" "the gate's own file list" "untracked" "Apply Gate" "\"inline\""; do
-  assert_contains "$SEC_QG" "$token" "quality receipt: phase 3 names '$token'"
+QG_LENS=.agents/skills/quality-gate/references
+SEC_QG="$(cat "$QG_LENS/lens-security.md")"
+for token in "/security-scan" "the gate's own file list" "untracked" "(lens: security)"; do
+  assert_contains "$SEC_QG" "$token" "quality receipt: the security lens names '$token'"
 done
-assert_contains "$flat_qg" "No phase after 4" \
-  "quality receipt: the gate forbids edits after the APOSD phase"
-TESTS_QG="$(section_body "$QG_SKILL" "## Phase 5 — Tests")"
+assert_contains "$flat_qg" "No phase after 2" \
+  "quality receipt: the gate forbids edits after the apply phase"
+TESTS_QG="$(section_body "$QG_SKILL" "## Phase 4 — Tests")"
 for token in "Affected tests:" "cached-suite.sh -- " "\"tree\"" "never a silent fix"; do
-  assert_contains "$TESTS_QG" "$token" "quality receipt: phase 5 names '$token'"
+  assert_contains "$TESTS_QG" "$token" "quality receipt: phase 4 names '$token'"
 done
-RECEIPT_QG="$(section_body "$QG_SKILL" "## Phase 6 — Receipt")"
+RECEIPT_QG="$(section_body "$QG_SKILL" "## Phase 5 — Receipt")"
 for token in "receipt.py write --outcome" "--parent <fingerprint>" "--git-common-dir" \
-             "never supplies a verdict" "Receipt: none —"; do
-  assert_contains "$RECEIPT_QG" "$token" "quality receipt: phase 6 names '$token'"
+             "never supplies a verdict" "Receipt: none —" "builder canary" "sha256"; do
+  assert_contains "$RECEIPT_QG" "$token" "quality receipt: phase 5 names '$token'"
 done
 OUTPUT_QG="$(section_body "$QG_SKILL" "## Output")"
 assert_contains "$OUTPUT_QG" "Receipt: <GO|HOLD|STOP> <fp8> policy <qg1-xxxxxxxx> [parent <fp8>]" \
@@ -1632,20 +1677,17 @@ assert_contains "$OUTPUT_QG" "Receipt: none — <receipt.py stderr>" \
 # It lives inside Phase 3 (D8): phases 1-4 are pinned in receipt.py and above,
 # so a new phase number would break every receipt reader. The Output's human
 # layer is presentation only (D15) — its Verdict: is the receipt's, never a new one.
-assert_file_matches "$QG_SKILL" '^## Phase 3 — Security and Load$' \
-  "gate load: Phase 3 is headed Security and Load"
-LOAD_QG="$(section_body "$QG_SKILL" "## Phase 3 — Security and Load")"
-for token in '"lens": "security-scan+load"' 'Load assumed:' 'finding-model.md` § *Expected load*' \
-             'scale patterns'; do
-  assert_contains "$LOAD_QG" "$token" "gate load: phase 3 names '$token'"
+assert_file_matches "$QG_LENS/lens-security.md" '^# Lens: `security` — security and load$' \
+  "gate load: the security lens is headed security and load"
+LOAD_QG="$(flatten "$QG_LENS/lens-security.md")"
+for token in 'Load assumed:' 'finding-model.md` § *Expected load*' 'scale patterns'; do
+  assert_contains "$LOAD_QG" "$token" "gate load: the security lens names '$token'"
 done
-assert_not_contains "$LOAD_QG" '"lens": "security-scan",' \
-  "gate load: phase 3 no longer records the security-only lens"
 for token in 'What this change does:' 'Load assumed:' 'Reported, not applied:' '1. [' \
              'failure:' 'Lean: -<N> lines possible' 'Not checked:'; do
   assert_contains "$OUTPUT_QG" "$token" "gate load: the Output block carries '$token'"
 done
-assert_precedes "$OUTPUT_QG" 'What this change does:' 'Phase 1 — Structural Quality' \
+assert_precedes "$OUTPUT_QG" 'What this change does:' 'Phase 1 — Review' \
   "gate load: the Output opens with What this change does:"
 assert_precedes "$OUTPUT_QG" 'Receipt: <GO|HOLD|STOP>' 'Lean: -<N> lines possible' \
   "gate load: Lean: follows the receipt line"
@@ -1659,10 +1701,10 @@ assert_contains "$OUTPUT_QG" 'Verdict: <GO|HOLD|STOP> — the receipt verdict' \
 # toward shallow helpers that exist only to make a function shorter — the APOSD
 # red flag the same gate reports in Phase 4. Both homes of the rule are pinned,
 # because the gate reads Phase 1.2 and every session reads AGENTS.md.
-CLEAN_QG="$(section_body "$QG_SKILL" '### 1.2 Clean Code' '^#')"
+CLEAN_QG="$(section_body "$QG_LENS/lens-structure.md" '## Clean code' '^#')"
 AGENTS_CORE="$(section_body AGENTS.md '## Core Principles')"
 for body in "$CLEAN_QG" "$AGENTS_CORE"; do
-  case "$body" in "$CLEAN_QG") where="/quality-gate Phase 1.2" ;; *) where="AGENTS.md § Core Principles" ;; esac
+  case "$body" in "$CLEAN_QG") where="/quality-gate structure lens" ;; *) where="AGENTS.md § Core Principles" ;; esac
   assert_contains "$body" 'split by job' "split by job: $where says split by job"
   assert_contains "$body" 'never by line count' "split by job: $where says never by line count"
   assert_contains "$body" 'long parameter list' "split by job: $where keeps the parameter rule"
@@ -1961,33 +2003,32 @@ assert_file_contains "AGENTS.md" "\`test-engineer\`" "AGENTS.md § Agents names 
 assert_not_contains "$(cat AGENTS.md)" "stub → Write → freeze → implement" \
   "revert: AGENTS.md Workflow step 4 names no design-mode loop"
 
-# --- slice 12: Phase 5 test adequacy review (AC14) ---------------------------
-P5="$(section_body "$QG_SKILL" '## Phase 5 — Tests')"
-for token in "test-engineer" "Review job" "model \`sonnet\`" "after the affected tests pass"              "no spec — <reason>" "report-only" "deferrals: none"              "unresolved SHOULD-FIX counts toward HOLD" "phase 5" "review-dispatch-contract.md"              "finding-model.md" "never edits the tree"; do
-  assert_contains "$P5" "$token" "quality-gate Phase 5: mentions '$token'"
+# --- slice 12: test adequacy, now the gate's tests lens (AC14, #507) ---------
+# The test-engineer dispatch folded into the one reviewer's tests lens; the
+# persona stays as a standalone review holding the same model.
+TESTS_LENS="$(flatten .agents/skills/quality-gate/references/lens-tests.md)"
+for token in "An AC with no test" "An edge case neither tested nor defined away" \
+             "A test that reaches past the interface" "With no spec" "(lens: tests)" "test-engineer"; do
+  assert_contains "$TESTS_LENS" "$token" "quality-gate tests lens: mentions '$token'"
 done
 assert_file_contains ".agents/references/review-dispatch-contract.md" "test-engineer" \
   "review-dispatch-contract: names test-engineer among dispatched reviewers"
-# The Write job and its freeze inputs are reverted: one persona, one Review job.
-assert_not_contains "$P5" "> Frozen:" "revert: Phase 5 carries no freeze line input"
-assert_not_contains "$P5" "independence rule" "revert: Phase 5 carries no independence rule"
 for f in .agents/agents/test-engineer.md .claude/agents/test-engineer.md; do
   TE_TEXT="$(cat "$f")"
   assert_not_contains "$TE_TEXT" "Write job" "revert: $f has no Write job"
   assert_not_contains "$TE_TEXT" "> Frozen:" "revert: $f reads no freeze line"
 done
-
 # --- slice 13: gate fixes (AC15, AC16, D17) ----------------------------------
-P1="$(section_body "$QG_SKILL" '## Phase 1 — Structural Quality (simplify)')"
-P2="$(section_body "$QG_SKILL" '## Phase 2 — AI Anti-Patterns (deslop)')"
-assert_not_contains "$P1" 'options object' "gate fixes: Phase 1 no longer says 'options object'"
-assert_contains "$P1" 'long parameter list signals a shallow interface' "gate fixes: Phase 1 says a long parameter list signals a shallow interface"
+P1="$(flatten .agents/skills/quality-gate/references/lens-structure.md)"
+P2="$(flatten .agents/skills/quality-gate/references/lens-deslop.md)"
+assert_not_contains "$P1" 'options object' "gate fixes: the structure lens does not say 'options object'"
+assert_contains "$P1" 'long parameter list signals a shallow interface' "gate fixes: the structure lens says a long parameter list signals a shallow interface"
 for token in 'interface comment' 'a comment stating a decision or a hidden assumption' 'hidden assumption' 'contradicts the code'; do
-  assert_contains "$P2" "$token" "gate fixes: Phase 2 mentions '$token'"
+  assert_contains "$P2" "$token" "gate fixes: the deslop lens mentions '$token'"
 done
 assert_contains "$AGENTS_CORE" 'a long parameter list signals a shallow interface; fix the interface, not the call site' "gate fixes: AGENTS.md Clean Code carries the D17 parameter rule"
 assert_not_contains "$AGENTS_CORE" '≤3 parameters' "gate fixes: AGENTS.md drops the 3-parameter cap"
-assert_contains "$(section_body AGENTS.md '## Quality Gate')" 'Phase 4' "gate fixes: AGENTS.md § Quality Gate names /quality-gate Phase 4"
+assert_contains "$(section_body AGENTS.md '## Quality Gate')" 'its design lens' "gate fixes: AGENTS.md § Quality Gate names the /quality-gate design lens"
 assert_contains "$(flatten .agents/references/finding-model.md)" 'moves a module boundary is never `gated_auto`' "gate fixes: finding-model § Gates says a boundary-moving fix is never gated_auto"
 # --- section-body: one heading extractor (AC 12) -----------------------------
 # lib.sh's section_body is the only way this file reads a heading's body. The five
@@ -2025,7 +2066,7 @@ GI_PHASE1="$(section_body "$BUILD_SKILL" '## Phase 1 — Slice Execution (TDD Lo
 assert_contains "$GI_PHASE1" 'gate-integrity.py --snapshot' "gate integrity: build records a gate base before each dispatch"
 assert_precedes "$(flatten "$BUILD_SKILL")" 'gate-integrity.py --snapshot' '### Step 1 — Implement the Slice' \
   "gate integrity: the gate base is recorded before the slice is implemented"
-assert_precedes "$(flatten "$QG_SKILL")" '## Phase 0 — Gate Integrity' '## Phase 1 — Structural Quality' \
+assert_precedes "$(flatten "$QG_SKILL")" '## Phase 0 — Gate Integrity' '## Phase 1 — Review' \
   "gate integrity: Phase 0 runs before Phase 1"
 # The full procedure lives in the build reference the skill points to.
 GI_REF=.agents/skills/build/references/gate-integrity.md

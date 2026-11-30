@@ -26,9 +26,10 @@ from the issue body this skill writes. Contract: `specs/sweep-routines.md` and
 
 **No sub-agent is dispatched anywhere in a sweep.** The prompt that invokes this
 skill is universal across projects and carries no dispatch; the skill runs every
-engine inline. The cost is stated, not hidden: per `.agents/references/finding-model.md` § *Independence Accounting*, every finding this run files has a **single witness**, so no
-confidence anchor is promoted on agreement. Verification-promotion (reading one
-more line) is still available and is how a `75` becomes a `100`.
+engine inline. The cost is stated, not hidden: every finding this run files has a
+**single witness**. Verification-promotion (reading one more line,
+`.agents/references/finding-model.md` § *Resolving an anchor-75 finding*) is how a
+`75` becomes a `100`.
 
 The engine's output format is `.agents/references/finding-model.md` § *Emission format*,
 read at run time with the resolution order the dispatching skills use — the project's

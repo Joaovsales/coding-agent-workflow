@@ -86,8 +86,6 @@ load than the stated one is not emitted.
   dropping it.
 - A finding with no `failure:` line is capped at `50` the same way: reported,
   never auto-applied, never dropped.
-- Independent corroboration promotes `confidence` by exactly one anchor, and only
-  as *Independence Accounting* permits.
 - On reviewer disagreement, synthesis takes the **more conservative**
   `autofix_class`. It never widens.
 - A finding is auto-applied only when it is `gated_auto` **and**
@@ -136,22 +134,8 @@ Promotion this way does not stretch anchor `100`. `100` means reproducible from 
 cited evidence alone, and the second `evidence` line *is* cited — the reader
 reproduces it from two quoted lines instead of one, without re-deriving anything.
 
-**Verification-promotion is not agreement-promotion, and *Independence Accounting*
-does not constrain it.** Agreement promotes on *witnesses*, so it needs separately
-dispatched contexts. Verification promotes on *evidence*, so one context reading
-one more line is enough. Conflating them either forbids a legitimate promotion or
-licenses an illegitimate one.
-
-## Independence Accounting
-
-Corroboration counts **only** when the findings came from separately dispatched
-contexts. Two lenses reasoned inside one context are two perspectives, not two
-witnesses: they share the same priors and the same blind spots, so their
-agreement carries no information about whether the finding is real.
-
-A run that could not dispatch still reports its findings and still applies them
-under the gates above — but it must **state the corroboration it lost** instead
-of promoting on it. Naming the loss is the correct floor, not a failure.
-
-Never claim independent corroboration from a model whose identity was only
-requested rather than verified.
+**Verification is the only promotion.** It promotes on *evidence*, so one context
+reading one more line is enough. Agreement promotes nothing: two reviewers naming
+the same finding, or two passes of the gate's depth knob, merge into one finding at
+the anchor its evidence earns. A finding never rises because another context saw
+it too.

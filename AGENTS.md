@@ -21,11 +21,11 @@ Interactive work starts with `/go <goal>`: it picks one lane from the shared lan
 
 ```
 Layer 1 — Per-task in /build       spec compliance check (inline) + tests pass
-Layer 2 — Post-build quality-gate  structural quality · AI anti-patterns · APOSD design
+Layer 2 — Post-build quality-gate  one fresh-context reviewer · five lenses · tie-break on disputes
 Layer 3 — Pre-push in /wrap-up     quality receipt check (re-enter the gate on a stale diff), full suite, closure loop
 ```
 
-Every finding any layer emits carries the four axes of the *Finding Model* — `severity`, `confidence`, `autofix_class`, `owner` — and is auto-applied only when `gated_auto` at `confidence >= 75`; the emission format, anchors, gates and Independence Accounting are `.agents/references/finding-model.md`. Every reviewer dispatch carries the seven items of `.agents/references/review-dispatch-contract.md` § *The seven items*, stating `deferrals: none` and `no spec — <reason>` when an item is empty, and shares intent while withholding conclusions.
+Every finding any layer emits carries the four axes of the *Finding Model* — `severity`, `confidence`, `autofix_class`, `owner` — and is auto-applied only when `gated_auto` at `confidence >= 75`; the emission format, anchors and gates are `.agents/references/finding-model.md`, and agreement between reviewers promotes nothing. Every reviewer dispatch carries the seven items of `.agents/references/review-dispatch-contract.md` § *The seven items*, stating `deferrals: none` and `no spec — <reason>` when an item is empty, and shares intent while withholding conclusions; a fork is never a reviewer.
 
 ## Core Principles
 
@@ -33,11 +33,11 @@ Every finding any layer emits carries the four axes of the *Finding Model* — `
 
 **Code Graph First.** Optional: the measured Claude Code routing/hint treatment showed no lift on 2026-11-16 ([results](tasks/eval-results/code-graph/2026-11-16/results.md)). Use an existing, fresh per-project graph (`graphify-out/graph.json`) when helpful. Bound graph navigation calls with `timeout 20`; a missing, stale, broken, timed-out or empty graph result falls back to Grep, Glob and Read.
 
-**Clean Code** — a function doing several unrelated jobs is split by job, never by line count and never into helpers that exist only to shorten it; a long parameter list signals a shallow interface; fix the interface, not the call site; one abstraction level, meaningful names, DRY and KISS — is the standard `/quality-gate` Phase 1 checks.
+**Clean Code** — a function doing several unrelated jobs is split by job, never by line count and never into helpers that exist only to shorten it; a long parameter list signals a shallow interface; fix the interface, not the call site; one abstraction level, meaningful names, DRY and KISS — is the standard the `/quality-gate` structure lens checks.
 
 **APOSD Design.** Hide information behind simple interfaces. Pull complexity downward — callers never learn internal state machines, lock types or schemas. Prefer deep modules over shallow ones. Prefer general-purpose over special-case when it costs no complexity. Define errors out of existence rather than handling them.
 
-**SOLID** — single responsibility, open/closed via strategy or registry, Liskov, small interfaces, injected dependencies — is the standard `/quality-gate` Phase 1 checks.
+**SOLID** — single responsibility, open/closed via strategy or registry, Liskov, small interfaces, injected dependencies — is the standard the `/quality-gate` structure lens checks.
 
 **Observability Discipline.** Recurring jobs (cron, smoke tests, health checks) report failure only: success is silent (exit 0, no log line); failure is loud (structured error, actionable context, non-zero exit).
 
@@ -53,7 +53,7 @@ Before marking any task complete, confirm:
 - All relevant tests pass, and new code has ≥80% test coverage
 - Every user-facing acceptance criterion has an e2e walkthrough in `tasks/e2e-log.md` (`/verify-evidence --scope e2e`)
 - No linting or type errors
-- Code passes the Clean Code and SOLID review (`/quality-gate` Phase 1), the design review (Phase 4), and introduces no security vulnerability
+- Code passes the `/quality-gate` review — its structure lens (Clean Code and SOLID), its design lens, and its security lens — and introduces no security vulnerability
 
 ## Key Directories
 

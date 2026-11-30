@@ -162,6 +162,46 @@ ledger record --ledger "$L" --branch w --base cccccccccccc --run-id W1 --cost un
 assert_exit 0 "unknown is an accepted explicit value"
 end_case
 
+begin_case "wrap-up records a run with no slices"
+# #504: `fix`, the producer routines and every other lane that opens a pull
+# request without a build record from /wrap-up-session instead. A run with an
+# empty `slices` list is valid and counted; recording alone leaves the rates
+# unknown, which is the fact the documentation states rather than hides.
+L="$BOX/wrapup"
+BASE=0123456789abcdef0123456789abcdef01234567
+ledger record --ledger "$L" --branch fix/504 --base "$BASE" --spec specs/run-ledger.md
+assert_exit 0 "a run with no --slice records"
+assert_contains "$output" "record: recorded fix-504-0123456789ab" "the wrap-up record lands on the default run id"
+R="$L/fix-504-0123456789ab.json"
+assert_file_exists "$R" "a wrap-up-only run writes one record"
+empty="$("$PY" -c 'import json,sys; r=json.load(open(sys.argv[1])); print(repr(r["slices"]), r["pr"])' "$R")"
+assert_eq "[] None" "$empty" "a run recorded the wrap-up way stores an empty slices list"
+ledger stats --ledger "$L"
+assert_contains "$output" "runs=1 prs=1 merged=0 closed=0 open=1" "stats counts a no-slice run in runs and as one open PR"
+assert_contains "$output" "first_pass_rate=unknown — no decided PRs" "an undecided run keeps the rate unknown"
+assert_contains "$output" "attempts_per_merged_pr=unknown — no merged PRs" "and the per-merged-PR totals unknown"
+end_case
+
+begin_case "build then wrap-up is one run"
+# #504 acceptance: Phase 6 records the build's facts, wrap-up re-runs the same
+# call adding --pr. Both derive --base as the fork point
+# (`git merge-base <base-branch> HEAD`), so the run id matches and the second
+# call rewrites the file instead of minting a second run.
+L="$BOX/both"
+BASE=0123456789abcdef0123456789abcdef01234567
+ledger record --ledger "$L" --branch feat/504 --base "$BASE" --spec specs/x.md \
+  --model builder=v4-flash --slice "1 attempts=1 $OK"
+assert_exit 0 "Phase 6 records the build"
+ledger record --ledger "$L" --branch feat/504 --base "$BASE" --pr 12
+assert_exit 0 "wrap-up re-records the same branch and base"
+assert_eq "1" "$(ls "$L"/*.json | wc -l | tr -d ' ')" "two calls leave one record file"
+ledger stats --ledger "$L"
+assert_contains "$output" "runs=1 prs=1 merged=0 closed=0 open=1" "and stats counts one run, not two"
+both="$("$PY" -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["pr"], r["spec"], len(r["slices"]), r["models"]["builder"], r["human_result"])' "$L/feat-504-0123456789ab.json")"
+assert_eq "12 specs/x.md 1 v4-flash None" "$both" \
+  "the record carries Phase 6's slices, spec and models plus wrap-up's --pr, and still no human result"
+end_case
+
 begin_case "review regressions"
 assert_file_contains .gitignore 'tasks/runs/*.lock' "operational lock files are not committed with run records"
 run "$PY" "$(under_test tests/run-ledger-regressions.py)" "$SCRIPT" \

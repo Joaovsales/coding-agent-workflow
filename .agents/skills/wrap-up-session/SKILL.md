@@ -10,7 +10,7 @@ Close the session in five phases, in order:
 1. **Bookkeeping** — the no-change exit, learnings, registers, the shortcut ledger.
 2. **Reconcile** — spec reconciliation, the changed verification map, E2E coverage.
 3. **Gate** — the closure loop starts: the quality receipt, then the full suite.
-4. **Ship** — commit and push, the pull request and its closure actions, worktrees.
+4. **Ship** — commit and push, the pull request and its closure actions, the run record, worktrees.
 5. **Done** — the terminal PR assertion and the report.
 
 Every tree edit the session needs happens in Bookkeeping or Reconcile. From Gate
@@ -231,7 +231,7 @@ from `references/routines.md` § *Draft and linkage*, with the executed step lis
 --body-file <draft>` and repair what it lists (§ *PR re-sync* there), then run
 `python3 .agents/skills/wrap-up-session/scripts/gh_pr.py create --base <base> --title <title> --body-file <draft>` (plus `--draft` per § *Draft and linkage*).
 
-**A PR already exists**: re-sync its body on every push (§ *PR re-sync* there). For UI closure after push, follow `/verify-evidence` § *UI evidence publication*; `PublicationUnavailable` leaves the UI task open until its CI-created 30-day artifact link is validated through `/task-registry` (local-only projects use readable retained workspace links).
+**A PR already exists**: re-sync its body on every push (§ *PR re-sync* there). For UI closure after push, follow `/verify-evidence` § *UI evidence publication*; `PublicationUnavailable` leaves the UI task open until its CI-created 30-day artifact link is validated through `/task-registry` (local-only projects use readable retained workspace links). **Then record the run**, from either branch above: `python3 .agents/skills/build/scripts/run_ledger.py record --branch "$(git branch --show-current)" --base "$(git merge-base <base-branch> HEAD)" [--pr <n>]` — no `--slice`, so a run with no slices is valid and counted and a lane that never ran `/build` gets its only record here; report `record: recorded <run-id>` or the refusal verbatim. The derivation, and why a build's own call plus this one stay one run, are `.agents/skills/build/references/run-ledger.md` § *`/wrap-up-session` — every run, build or not*; the totals stay `unknown` until a `decide` runs (#457).
 
 ### Worktree integration
 
