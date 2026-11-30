@@ -35,7 +35,8 @@ which `table()`'s caller walks and verifies.
 Observation shapes (one dict key per phase, JSON on --observe; `ci` also takes
 the `mergeable` shapes, since watch-ci re-reads mergeability before it reports):
 
-    receipt:   {"receipt": "valid"} | {"receipt": "hold"} | {"receipt": "stale", "scope": "delta"|"full"}
+    receipt:   {"receipt": "valid"|"hold"} | {"receipt": "stale", "scope": "delta"|"full"}
+             | {"receipt": "record-only", "base": "<receipt SHA>", "target_base": "<PR merge-base SHA>", "pr": <open PR number, if any>}
     gate:      {"gate": "GO"|"HOLD-approved"|"HOLD"|"STOP"|"none"}
     approve:   {"approve": "approved"|"declined"}
     suite:     {"suite": "green"|"red"|"blocked"}
@@ -66,6 +67,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from typing import Any, Callable, Dict, List, Optional
 
@@ -132,7 +134,10 @@ def go_end(state: Dict[str, Any], reason: str, label: Optional[str] = None) -> s
     state["reason"] = reason
     state["label"] = label
     state["phase"] = "partial"
-    return action_line("mark-draft", {"reason": reason})
+    args = {"reason": reason}
+    if "pr" in state:
+        args["pr"] = state["pr"]
+    return action_line("mark-draft", args)
 
 
 # Each row is (phase, match(obs)->bool, guard(state)->bool, to). `to` encodes
@@ -144,9 +149,30 @@ def go_end(state: Dict[str, Any], reason: str, label: Optional[str] = None) -> s
 _ALWAYS = lambda state: True  # noqa: E731
 
 
+def _record_only_base_matches(observation: Dict[str, Any]) -> bool:
+    base = observation.get("base")
+    return (
+        isinstance(base, str)
+        and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base) is not None
+        and base == observation.get("target_base")
+    )
+
+
 def _rows() -> List[Any]:
     return [
         ("receipt", lambda o: o.get("receipt") == "valid", _ALWAYS, "suite"),
+        (
+            "receipt",
+            lambda o: o.get("receipt") == "record-only" and _record_only_base_matches(o),
+            _ALWAYS,
+            "suite",
+        ),
+        (
+            "receipt",
+            lambda o: o.get("receipt") == "record-only" and not _record_only_base_matches(o),
+            _ALWAYS,
+            "END:record-only base mismatch",
+        ),
         ("receipt", lambda o: o.get("receipt") == "hold", lambda s: not s.get("approved"), "approve"),
         (
             "receipt",
@@ -312,6 +338,8 @@ def _dispatch_action(to_phase: str, obs: Dict[str, Any], from_phase: str, state:
     # The PR exists once pr-sync reported its number, not when pr-sync starts.
     if from_phase == "pr":
         state["pr_open"] = True
+        if "pr" in state:
+            state["pr"] = obs["pr"]
     if to_phase == "gate":
         state["gated"] = True
     if to_phase == "approve":
@@ -355,6 +383,9 @@ def step(state_path: str, observe_json: str) -> str:
     row = find_row(state["phase"], obs, state)
     if row is None:
         raise ClosureError(f"closure: observation {observe_json} not valid in phase {state['phase']}")
+    if state["phase"] == "receipt" and obs.get("receipt") == "record-only" and type(obs.get("pr")) is int and obs["pr"] > 0:
+        state["pr_open"] = True
+        state["pr"] = obs["pr"]
     line = apply_row(row, obs, state)
     save_state(state_path, state)
     return line

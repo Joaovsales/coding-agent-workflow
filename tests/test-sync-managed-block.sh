@@ -295,6 +295,23 @@ step66="$(awk '/^### Step 6\.6/ { p = 1; next } p && /^### / { exit } p' "$SYNC_
 assert_contains "$step66" '--target AGENTS.md --migrate .claude/project.md' "sync: Step 6.6 runs the script with --migrate"
 assert_contains "$step66" 'migration: nothing to move' "sync: Step 6.6 documents the re-run outcome"
 assert_contains "$step66" 'never runs this step' "sync: Step 6.6 says the CI mirror does not migrate (it never deletes)"
+step67="$(awk '/^### Step 6\.7/ { p = 1; next } p && /^### / { exit } p' "$SYNC_SKILL")"
+assert_contains "$step67" 'sync-workflow.yml' "sync: Step 6.7 targets the weekly caller"
+assert_contains "$step67" 'jplugin-agentic-development/.github/workflows/sync-template.yml@master' "sync: Step 6.7 names the current reusable path"
+assert_contains "$step67" 'ask before deleting' "sync: Step 6.7 deletes only after asking"
+assert_contains "$step67" 'Preserve customized workflows and their project-owned jobs' "sync: Step 6.7 preserves customized workflows"
+caller_fixture="$(fixture_dir)"
+mkdir -p "$caller_fixture/.github/workflows"
+caller_path="$caller_fixture/.github/workflows/sync-workflow.yml"
+caller_check="$(printf '%s\n' "$step67" | sed -n '/^grep -nE /p')"
+for caller_key in uses 'uses ' '"uses"' "'uses'"; do
+  printf '%s\n' 'jobs:' '  sync:' "    $caller_key: \"example-org/old-template/.github/workflows/sync-template.yml@master\"" > "$caller_path"
+  run bash -c 'cd "$1" && bash -c "$2"' bash "$caller_fixture" "$caller_check"
+  assert_exit 0 "sync: Step 6.7 flags an active reusable caller with key $caller_key"
+done
+printf '%s\n' 'jobs:' '  project:' '    # uses: example-org/old-template/.github/workflows/sync-template.yml@master' '    runs-on: ubuntu-latest' > "$caller_path"
+run bash -c 'cd "$1" && bash -c "$2"' bash "$caller_fixture" "$caller_check"
+assert_exit 1 "sync: Step 6.7 ignores a commented-out reusable caller"
 step3="$(awk '/^### Step 3 /{ p = 1; next } p && /^### / { exit } p' "$SYNC_SKILL")"
 assert_contains "$step3" '--migrate .claude/project.md --dry-run' "sync: the Step 3 preview shows the migration the user approves"
 

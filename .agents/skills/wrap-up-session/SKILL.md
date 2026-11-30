@@ -148,6 +148,7 @@ Taxonomy*, Layer 3). Wrap-up dispatches no `code-reviewer`, `critic`,
 | Result | Action |
 |--------|--------|
 | `receipt: valid <GO\|HOLD-approved> <fp8> policy <v>` | Reuse it. Quote `Quality receipt: <verdict> · <fp8> · policy <v>` for the PR body |
+| `receipt: stale record-only base <sha> (tasks/** only)` | Follow `references/closure-actions.md` § *Record-only closure*. The closure loop checks the PR target merge-base before running the full suite. |
 | `receipt: stale verdict HOLD` | The gate already reviewed this tree and left a HOLD — see *Approving a HOLD*. Never re-run the gate for it |
 | `receipt: stale diff-changed parent <fp> delta <path> ...` | Invoke `/quality-gate --scope <delta paths> --parent <fp>` **once** |
 | any other `receipt: stale <reason>` | Invoke `/quality-gate` **once** at full scope |
@@ -213,12 +214,11 @@ The `commit-push` action; hooks stay enabled for every commit the loop makes.
 
 ### The Pull Request
 
-The `pr-sync` action, and the single description of PR creation in this skill:
-§ *Commit and push* and § *Worktree integration* reach *here* rather than
-restate an irreversible action whose `--draft` conditional would drift. Report
+The `pr-sync` action owns PR creation and the `--draft` conditional.
+§ *Commit and push* and § *Worktree integration* both call it. Report
 `pr: <n>`, or `pr: failed` when `gh` is unreachable or linkage keeps refusing.
 
-The body carries the `Quality receipt: <verdict> · <fp8> · policy <v>` line, a
+The body carries the `Quality receipt: <verdict> · <fp8> · policy <v>` line (or the record-only equivalent), a
 `## Closure` section for CI, mergeability and deployment outcomes, and the stdout
 of `python3 .agents/skills/wrap-up-session/scripts/publish_evidence.py --sha <the short-sha § E2E coverage checked>` (the
 `## Visual evidence` section; its stderr `evidence:` line goes in the report),

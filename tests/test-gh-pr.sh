@@ -114,6 +114,26 @@ assert_contains "$output" '"mergeable": "MERGEABLE"' "view: REST true reads MERG
 assert_contains "$output" '"headSha": "abc123"' "view: headSha is head.sha"
 assert_file_contains "$T/view.log" "api repos/$HERE/pulls/7" "view (AC10): a number is GET /pulls/{n}"
 
+# Mock at the HTTP boundary so the open-branch probe also runs on Windows.
+cat > "$T/open-target.py" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+main = runpy.run_path(sys.argv[1])["main"]
+pulls = [{"number": 17, "base": {"ref": "develop"}}]
+ask = Mock(return_value=pulls)
+with patch.dict(main.__globals__, {"repo_slug": lambda: "owner/repo", "ask": ask}):
+    status = main(["view", "7", "--open", "--json", "number,baseRef"])
+ask.assert_called_once_with("GET", "repos/owner/repo/pulls?head=owner:7&state=open&per_page=1")
+raise SystemExit(status)
+PY
+run "$PY" "$T/open-target.py" "$GH_PR"
+assert_exit 0 "view: --open looks up a numeric head as a branch"
+assert_eq '{"number": 17, "baseRef": "develop"}' "$output" "view: the open PR supplies its number and target"
+
 ghpr view-q view 7 --json number,url -q .url
 assert_eq "https://github.com/$HERE/pull/7
 exit=0" "$output

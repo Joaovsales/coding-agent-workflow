@@ -1993,3 +1993,17 @@ Spec: specs/project-visual-validator.md
 - AC-2 — Invoked the same CLI with a declared script. It received the same arguments and returned 23.
 - AC-3 — Missing, outside and empty declarations all failed with diagnostics.
 - Evidence command: `bash tests/test-visual-validator.sh`.
+
+## CLI Walkthrough — Combined workflow fixes — 2026-11-30 ac975a5
+
+Commit: ac975a51bcea8bc45119713a9a5b5e4e1dc07c4b
+Driver: repository test runner with isolated Git and CLI fixtures.
+
+- #496: The documented sync probe found active callers with bare and quoted YAML keys and ignored a commented example. `scripts/sync-impact.py` reported template changes without a workflow change. The retirement instructions preserve customized workflows and require confirmation before deletion.
+- #429: The receipt CLI refused to write or accept an empty review and reported the resolved base for a valid receipt. The closure engine sent a tasks-only diff to the full suite when the base matched the PR target and stopped on an unknown or different base.
+- #452 and #482: Normal Git branch updates exercised the installed fixture hook, including new branches, fast-forwards, and refusal of non-fast-forwards. The fixture used isolated Git configuration.
+- #483: The candidate cancellation checks distinguished stopped hooks from live hooks.
+- #460: Mode B's checked instructions isolate the full prompts, manifest, and split output from the tuning agent.
+- #235, #309, and #357: The citation scanner accepted valid citations, diagnosed broken wrapped references, and refused links to headings inside fenced examples. The repository citation check passed.
+
+Windows was not run locally. No downstream workflow was changed.

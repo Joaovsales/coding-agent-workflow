@@ -34,11 +34,23 @@ run_case() {
 }
 
 D0='{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}'
+RECEIPT_BASE=0123456789abcdef0123456789abcdef01234567
+OTHER_BASE=fedcba9876543210fedcba9876543210fedcba98
 
 printf '\n--- transitions: receipt ---\n'
 run_case "receipt-valid" \
   '{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"receipt":"valid"}' "action run-suite"
+run_case "receipt-record-only" "$D0" \
+  "{\"receipt\":\"record-only\",\"base\":\"$RECEIPT_BASE\",\"target_base\":\"$RECEIPT_BASE\"}" "action run-suite"
+run_case "receipt-record-only-wrong-target" "$D0" \
+  "{\"receipt\":\"record-only\",\"base\":\"$RECEIPT_BASE\",\"target_base\":\"$OTHER_BASE\"}" "terminal stopped state=receipt reason=record-only base mismatch"
+run_case "receipt-record-only-wrong-open-target" "$D0" \
+  "{\"receipt\":\"record-only\",\"base\":\"$RECEIPT_BASE\",\"target_base\":\"$OTHER_BASE\",\"pr\":17}" "action mark-draft reason=record-only base mismatch pr=17"
+run_case "receipt-record-only-placeholder" "$D0" \
+  '{"receipt":"record-only","base":"unknown","target_base":"unknown"}' "terminal stopped state=receipt reason=record-only base mismatch"
+run_case "receipt-record-only-unknown-target" "$D0" \
+  "{\"receipt\":\"record-only\",\"base\":\"$RECEIPT_BASE\"}" "terminal stopped state=receipt reason=record-only base mismatch"
 run_case "receipt-stale-full-not-gated" \
   '{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"receipt":"stale","scope":"full"}' "action quality-gate scope=full"
@@ -119,6 +131,12 @@ printf '\n--- transitions: pr ---\n'
 run_case "pr-number" \
   '{"phase":"pr","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"pr":17}' "action mergeability"
+run_case "pr-number-replaced" \
+  '{"phase":"pr","pr_open":true,"pr":17,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
+  '{"pr":18}' "action mergeability"
+assert_eq "action mark-draft reason=mergeable unknown pr=18" \
+  "$("$PY" "$CLOSURE" step --state "$TMP/state_pr-number-replaced.json" --observe '{"mergeable":"unknown"}')" \
+  "pr-sync: drafting targets the replacement PR"
 run_case "pr-failed" \
   '{"phase":"pr","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"pr":"failed"}' "terminal stopped state=pr reason=pr-sync failed"

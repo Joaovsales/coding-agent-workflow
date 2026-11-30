@@ -1,7 +1,7 @@
 # tests/test-pre-push-gate.sh — the wrap-up coverage gate in .agents/git-hooks/pre-push,
 # the hook's gate scripts (default typecheck and lint, § exit-branches; package.json
 # config.prepush, § configurable-gates),
-# and the unattended scan that refuses a routine push on a high hit (§ unattended-scan).
+# the branch update guard, and the unattended scan (§ unattended-scan).
 #
 # The wrap-up gate warns and records; it never blocks, so those cases assert
 # exit 0 and the real signal is stderr plus the tasks/wrap-up-debt.md ledger.
@@ -14,6 +14,13 @@
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 HOOK="$REPO/.agents/git-hooks/pre-push"
 ZERO="0000000000000000000000000000000000000000"
+
+# Keep fixture pushes independent of the caller's repository and Git config.
+# In particular, push.negotiate would add its own upload-pack call to ext tests.
+GIT_LOCAL_VARS="$(git rev-parse --local-env-vars)" || exit 1
+unset $GIT_LOCAL_VARS
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$(fixture_dir)/gitconfig"
+unset ALLOW_FORCE_PUSH SKIP_PREPUSH UNATTENDED_SCAN
 
 # new_repo <label> — an initialised repo with one base commit on master.
 # Ships a tracked tasks/todo.md carrying no session summary: this is a repo that
@@ -218,6 +225,73 @@ run_hook "$D" "$CODE" "$ZERO"
 assert_eq "0" "$HOOK_RC" "Stale local base: exits zero"
 assert_no_ledger "$D" "Stale local base: no debt for a commit already on origin/master"
 assert_eq "" "$OUT" "Stale local base: gate silent"
+
+# ── Branch update guard: actual pushes to a disposable bare repository ──────
+D="$(new_repo forceguard)"
+BASE="$(sha "$D")"
+ORIGIN="$(fixture_dir)"
+git clone --bare -q "$D" "$ORIGIN"
+git -C "$D" remote add origin "$ORIGIN"
+cp "$HOOK" "$D/.git/hooks/pre-push"
+chmod +x "$D/.git/hooks/pre-push"
+
+commit_docs "$D" README.md
+TIP="$(sha "$D")"
+run git -C "$D" push origin HEAD:refs/heads/feature HEAD:refs/tags/snapshot
+assert_exit 0 "Force guard: new branch and tag pass"
+assert_eq "$TIP" "$(git --git-dir="$ORIGIN" rev-parse refs/heads/feature)" \
+  "Force guard: new branch reaches the remote"
+
+SHALLOW_FILE="$(fixture_dir)/shallow"
+printf '%s\n' "$TIP" > "$SHALLOW_FILE"
+GIT_SHALLOW_FILE="$SHALLOW_FILE" run_hook "$D" "$TIP" "$BASE"
+assert_eq "1" "$HOOK_RC" "Force guard: a shallow boundary blocks unverified ancestry"
+assert_contains "$OUT" "--unshallow" "Force guard: a shallow clone gets fetch guidance"
+
+run git -C "$D" push --force origin HEAD:refs/heads/master
+assert_exit 0 "Force guard: a fast-forward passes even with --force"
+assert_eq "$TIP" "$(git --git-dir="$ORIGIN" rev-parse refs/heads/master)" \
+  "Force guard: fast-forward advances the remote branch"
+
+run git -C "$D" push --force origin "$BASE:refs/heads/master"
+assert_exit 1 "Force guard: a non-fast-forward branch update is refused"
+assert_contains "$output" "non-fast-forward" "Force guard: refusal names the update type"
+assert_contains "$output" "refs/heads/master" "Force guard: refusal names the destination branch"
+assert_contains "$output" "ALLOW_FORCE_PUSH=1" "Force guard: refusal names the override"
+assert_eq "$TIP" "$(git --git-dir="$ORIGIN" rev-parse refs/heads/master)" \
+  "Force guard: refusal leaves the remote branch unchanged"
+
+run git -C "$D" push --force origin :refs/heads/feature "$BASE:refs/tags/snapshot"
+assert_exit 0 "Force guard: branch deletion and forced tag update still pass"
+run git --git-dir="$ORIGIN" show-ref --verify --quiet refs/heads/feature
+assert_exit 1 "Force guard: deleted branch is gone from the remote"
+assert_eq "$BASE" "$(git --git-dir="$ORIGIN" rev-parse refs/tags/snapshot)" \
+  "Force guard: the remote tag was updated"
+
+run env ALLOW_FORCE_PUSH=1 git -C "$D" push --force origin "$BASE:refs/heads/master"
+assert_exit 0 "Force guard: the explicit override allows a non-fast-forward"
+assert_eq "$BASE" "$(git --git-dir="$ORIGIN" rev-parse refs/heads/master)" \
+  "Force guard: the override rewinds the remote branch"
+
+OTHER="$(fixture_dir)"
+git clone -q "$ORIGIN" "$OTHER"
+git -C "$OTHER" config user.name Test
+git -C "$OTHER" config user.email test@example.invalid
+commit_docs "$OTHER" REMOTE.md
+git -C "$OTHER" push -q origin HEAD:refs/heads/master
+REMOTE_TIP="$(sha "$OTHER")"
+run git -C "$D" push --force origin HEAD:refs/heads/master
+assert_exit 1 "Force guard: an unavailable remote commit blocks the update"
+assert_contains "$output" "cannot verify" "Force guard: missing history is an ancestry error"
+assert_contains "$output" "$REMOTE_TIP" "Force guard: missing history names the remote tip"
+assert_contains "$output" "git fetch" "Force guard: missing history says how to retry"
+assert_eq "$REMOTE_TIP" "$(git --git-dir="$ORIGIN" rev-parse refs/heads/master)" \
+  "Force guard: missing history leaves the remote branch unchanged"
+
+git -C "$D" config remote.origin.promisor true
+run_hook "$D" "$TIP" "$REMOTE_TIP"
+assert_eq "1" "$HOOK_RC" "Force guard: a promisor remote does not waive the ancestry check"
+assert_contains "$OUT" "cannot verify" "Force guard: ancestry check does not fetch the promised commit"
 
 # ── Kill switch ──────────────────────────────────────────────────────────────
 D="$(new_repo killswitch)"
@@ -711,7 +785,11 @@ if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   # gate that inherits it aims every git call in its test fixtures at the real
   # repository: observed 2026-11-03, a test gate force-moved origin/main and set
   # core.bare=true in the pushing clone's config.
-  D="$(scripts_repo gitenv "env | grep -E '^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR)=' && exit 1 || exit 0" "exit 0")"
+  D="$(scripts_repo gitenv "node check-git-env.cjs" "exit 0")"
+  cat > "$D/check-git-env.cjs" <<'JS'
+const gitEnv = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'];
+process.exitCode = gitEnv.some((name) => name in process.env) ? 1 : 0;
+JS
   GIT_DIR="$D/.git" GIT_WORK_TREE="$D" GIT_INDEX_FILE="$D/.git/index" GIT_COMMON_DIR="$D/.git" \
     run_hook "$D" "$(sha "$D")" "$(sha "$D")"
   assert_eq "0" "$HOOK_RC" "Pushing repo's git env: the gates do not inherit it"

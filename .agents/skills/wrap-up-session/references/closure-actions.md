@@ -12,7 +12,7 @@ the rest are below.
 
 | Action | Performed by | Reports |
 |--------|---------------|---------|
-| `check-receipt` | `/wrap-up-session` § *Quality receipt*, `receipt.py check` | `receipt: valid` \| `receipt: hold` (on `stale verdict HOLD`) \| `receipt: stale`, `scope: delta\|full` |
+| `check-receipt` | `/wrap-up-session` § *Quality receipt*, `receipt.py check` | `receipt: valid` \| `receipt: record-only` (confirmed against the PR base) \| `receipt: hold` (on `stale verdict HOLD`) \| `receipt: stale`, `scope: delta\|full` |
 | `quality-gate` | `/wrap-up-session` § *Quality receipt*, the `/quality-gate` re-entry | `gate: GO\|HOLD-approved\|HOLD\|STOP\|none` |
 | `approve-hold` | `/wrap-up-session` § *Quality receipt*, *Approving a HOLD* | `approve: approved\|declined` |
 | `run-suite` | `/wrap-up-session` § *Full suite*, `cached-suite.sh` | `suite: green\|red\|blocked` |
@@ -29,6 +29,21 @@ the rest are below.
 A `terminal` line ends the run: the engine records it, and the next
 `/wrap-up-session` on the branch starts a fresh run, while a run interrupted before its
 terminal line resumes where it stopped.
+
+## Record-only closure
+
+For `receipt: stale record-only`, resolve the target before reporting the
+observation. Run `gh_pr.py view <head-branch> --open --json number,baseRef`
+using the wrap-up script. Use `origin/<baseRef>` for an open PR. Exit 1 uses the
+base selected for the new PR. Any other failure or a missing base leaves the
+target merge-base unknown. Use the freshly fetched target to compute
+`git merge-base <target> HEAD`.
+
+Report `{"receipt":"record-only","base":"<SHA printed by receipt.py check>","target_base":"<computed SHA>","pr":<open PR number>}`.
+Omit `target_base` if it is unknown and `pr` if no open PR was found. The closure
+loop stops on missing or unequal SHAs and marks a known open PR as draft.
+Matching SHAs advance to the full suite. The PR body carries
+`Quality receipt: no reviewable changes (tasks only)` for this path.
 
 ## Handovers
 
@@ -239,7 +254,8 @@ section and the report's `Closure:` line.
 ## Marking a partial PR draft
 
 The `mark-draft` action, entered on every non-`complete` end once a PR is
-open (`pr_open: true`):
+open (`pr_open: true`). Use the action's `pr` value when present. If resuming a
+record-only closure in `partial`, use the saved `pr` from the closure state.
 
 ```bash
 python3 .agents/skills/wrap-up-session/scripts/gh_pr.py ready <n> --undo

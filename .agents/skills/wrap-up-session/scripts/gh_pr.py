@@ -13,7 +13,7 @@ this script instead (specs/github-rest-in-sandboxes.md, Decision 8):
     gh_pr.py checks <number> [--watch] [--required]
     gh_pr.py mergeable <number>
 
-`view` knows the fields `number`, `url`, `body`, `mergeable` and `headSha`,
+`view` knows the fields `number`, `url`, `body`, `mergeable`, `headSha` and `baseRef`,
 printed as one JSON object, or as one field's bare value with `-q .<field>`.
 `mergeable` reads MERGEABLE, CONFLICTING or UNKNOWN — the words the closure
 prose already uses — from REST's true, false and null.
@@ -60,6 +60,7 @@ VIEW_FIELDS: Dict[str, Callable[[Dict], object]] = {
     "body": lambda pull: pull.get("body") or "",
     "mergeable": lambda pull: MERGEABLE[pull.get("mergeable")],
     "headSha": lambda pull: (pull.get("head") or {}).get("sha", ""),
+    "baseRef": lambda pull: (pull.get("base") or {}).get("ref", ""),
 }
 #: Seconds between polls (`checks --watch`, a null `mergeable`) and the watch
 #: budget. Environment overrides exist so the tests do not sleep.
@@ -169,12 +170,12 @@ def read_pull(slug: str, number: str) -> Dict:
     return pull
 
 
-def find_pull(slug: str, branch: str) -> Dict:
-    """The newest pull request whose head is `branch`, whatever its state."""
+def find_pull(slug: str, branch: str, state: str = "all") -> Dict:
+    """The newest pull request matching the head branch and requested state."""
     owner = slug.split("/")[0]
     # A branch name may carry `&` or `#`; quoted, it stays one query value.
     head = f"{owner}:{quote(branch, safe='/')}"
-    found = ask("GET", path(slug, f"pulls?head={head}&state=all&per_page=1"))
+    found = ask("GET", path(slug, f"pulls?head={head}&state={state}&per_page=1"))
     if not found:
         raise GhError(f"no pull request for {branch}", 1)
     return found[0]
@@ -232,8 +233,8 @@ def cmd_create(args: argparse.Namespace) -> int:
 
 def cmd_view(args: argparse.Namespace) -> int:
     slug = repo_slug()
-    number = as_pr_number(args.target)
-    pull = read_pull(slug, number) if number else find_pull(slug, args.target)
+    number = None if args.open else as_pr_number(args.target)
+    pull = read_pull(slug, number) if number else find_pull(slug, args.target, "open" if args.open else "all")
     fields = [field.strip() for field in args.json.split(",") if field.strip()]
     unknown = [field for field in fields if field not in VIEW_FIELDS]
     if unknown:
@@ -331,6 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     view = commands.add_parser("view", help="read a pull request by number or head branch")
     view.add_argument("target")
+    view.add_argument("--open", action="store_true", help="treat the target as a head branch and find its open pull request")
     view.add_argument("--json", required=True, help="comma-separated: " + ",".join(VIEW_FIELDS))
     view.add_argument("-q", "--query", help="print one field's bare value, e.g. -q .url")
     view.set_defaults(run=cmd_view)
