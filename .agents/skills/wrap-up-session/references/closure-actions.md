@@ -254,7 +254,8 @@ section and the report's `Closure:` line.
 ## Marking a partial PR draft
 
 The `mark-draft` action, entered on every non-`complete` end once a PR is
-open (`pr_open: true`):
+open (`pr_open: true`). Use the action's `pr` value when present. If resuming a
+record-only closure in `partial`, use the saved `pr` from the closure state.
 
 ```bash
 python3 .agents/skills/wrap-up-session/scripts/gh_pr.py ready <n> --undo

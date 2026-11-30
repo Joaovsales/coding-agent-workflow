@@ -61,7 +61,7 @@ def visible_lines(text):
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
-        elif marker:
+        elif marker and (marker[1].startswith("~") or "`" not in marker[2]):
             fence = marker[1]
         elif COMMENT.match(line):
             in_comment = "-->" not in line
@@ -105,6 +105,8 @@ PY
 fixture="$(fixture_dir)"
 mkdir -p "$fixture/.agents/skills/citation-example"
 cat > "$fixture/.agents/skills/citation-example/SKILL.md" <<'MD'
+```an inline code span```
+
 ## Main heading
 ### 5. A wrapped heading
 ```markdown

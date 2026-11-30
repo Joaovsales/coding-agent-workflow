@@ -197,7 +197,7 @@ python3 .agents/skills/quality-gate/scripts/receipt.py fingerprint [--base <ref>
 
 ```bash
 python3 .agents/skills/quality-gate/scripts/receipt.py write --outcome <common-dir>/quality-receipts/outcome.json [--parent <fingerprint>]
-# stdout: receipt: written <fp8> verdict <GO|HOLD|STOP> policy <qg1-xxxxxxxx>
+# stdout: receipt: written <fp8> verdict <GO|HOLD|STOP> policy <qg1-xxxxxxxx> base <merge-base>
 #         receipt: not checked phase <n> <lens> — <reason>   (one per `lost` reviewer in the receipt and its parent chain; specs/slice-three-outcomes.md)
 ```
 
@@ -205,7 +205,7 @@ python3 .agents/skills/quality-gate/scripts/receipt.py write --outcome <common-d
 |--------|----------|
 | Inputs | outcome JSON (schema below): `reviewers`, `unresolved`, `tests`, `design_verdict`, `scope`. `--parent` only when `scope` is a path list. The outcome file is written under the git common dir, never in the worktree (critic C9) |
 | Outcomes | exit 0, receipt stored at `<common-dir>/quality-receipts/<fingerprint>.json`, branch pointer `branch-<sanitized branch>.json` updated (`{fingerprint, tree, base}`) |
-| Raises | exit 2 `receipt: invalid outcome — <field>: <why>` and nothing written, when the outcome fails the schema (a `lost` reviewer without a non-empty `reason` included), `--parent` names no stored receipt, or `tests.tree` differs from the tree `write` computes (test evidence from another tree, critic C8) |
+| Raises | exit 2 and nothing written when the reviewed diff is empty, the outcome fails the schema, `--parent` names no stored receipt, or `tests.tree` differs from the tree `write` computes (test evidence from another tree, critic C8) |
 | Idempotency | same tree + same outcome → same file content except `written_at`; written via temp file + rename |
 | Versioning | `schema: "quality-receipt/1"`. A reader that meets any other schema reports `stale schema` |
 
@@ -221,6 +221,7 @@ python3 .agents/skills/quality-gate/scripts/receipt.py check [--base <ref>]
 | Aspect | Contract |
 |--------|----------|
 | Reasons (exit 3) | `missing` (no receipt for this fingerprint and no branch pointer) · `diff-changed` (no receipt for this fingerprint, but the branch pointer names one; prints `parent <fp>` and `delta`) · `policy-changed` · `schema` · `verdict <HOLD|STOP>` · `parent-invalid <fp>` (a chain link is missing, has another policy or schema, or is neither GO nor approved HOLD, critic C2) |
+| Empty review (exit 3) | `empty-diff base <sha>` when the full tree matches the base · `record-only base <sha> (tasks/** only)` when only the excluded records differ. Neither result can reuse or produce a receipt. |
 | Delta | the paths that differ between the pointer's tree and the current tree (`git diff --name-only <pointer tree> <current tree> -- . ':(exclude)tasks/**'`), **intersected with** the paths of the current `<merge-base>..<tree>` diff. After a base merge this drops the files that only the base branch changed, so the gate never reviews other people's merged code (critic C10). A file the branch touches that the merge changed stays in. A file of ours the delta leaves out was reviewed by the chain, and its content is unchanged since |
 | A `parent` with a failed chain | `diff-changed` is printed only when the pointer's receipt is itself valid. Otherwise the reason is `missing`, so the re-entry is a full-scope gate run |
 | Raises | exit 2 as `fingerprint` |
