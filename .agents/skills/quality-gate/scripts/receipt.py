@@ -50,13 +50,14 @@ DEFAULT_BASE_CANDIDATES = (
     "master",
     "develop",
 )
-EXCLUDE_PATHSPEC = ":(exclude)tasks/**"
+REVIEW_PATHS = (":/", ":(top,exclude)tasks/**")
 DIFF_FLAGS = (
     "--binary",
     "--full-index",
     "--no-ext-diff",
     "--no-textconv",
     "--no-renames",
+    "--no-relative",
     "--ignore-submodules=none",
     "--no-color",
     "--src-prefix=a/",
@@ -166,15 +167,15 @@ def working_tree_hash() -> str:
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
 
-def diff_paths(base: str, tree: str, extra_pathspec: Sequence[str] = ()) -> List[str]:
-    args = ["-c", "core.quotepath=false", "diff", "--name-only", *DIFF_FLAGS, base, tree, "--", ".", EXCLUDE_PATHSPEC, *extra_pathspec]
+def diff_paths(base: str, tree: str) -> List[str]:
+    args = ["-c", "core.quotepath=false", "diff", "--name-only", *DIFF_FLAGS, base, tree, "--", *REVIEW_PATHS]
     out = _git(*args)
     return [line for line in out.splitlines() if line]
 
 
 def diff_bytes(base: str, tree: str) -> bytes:
     # Raw bytes: text mode would fold CRLF into LF and hide a line-ending edit.
-    args = ["git", "-c", "core.quotepath=false", "diff", *DIFF_FLAGS, base, tree, "--", ".", EXCLUDE_PATHSPEC]
+    args = ["git", "-c", "core.quotepath=false", "diff", *DIFF_FLAGS, base, tree, "--", *REVIEW_PATHS]
     result = subprocess.run(args, capture_output=True)
     if result.returncode not in (0, 1):
         raise ReceiptError((result.stderr.decode("utf-8", "replace") or "diff failed").strip())

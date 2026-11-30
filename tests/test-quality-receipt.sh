@@ -59,6 +59,10 @@ mkdir -p "$REPO1/tasks"
 printf 'notes\n' > "$REPO1/tasks/notes.md"
 OUT2="$(receipt_in "$REPO1" fingerprint --base main)"
 assert_eq "$FP0" "$(fp_field 3 "$OUT2")" "fingerprint: an untracked file under tasks/** does not change it"
+git -C "$REPO1" config diff.relative true
+assert_eq "$OUT2" "$(receipt_in "$REPO1/tasks" fingerprint --base main)" \
+  "fingerprint: a subdirectory and diff.relative cannot hide changes elsewhere in the tree"
+git -C "$REPO1" config --unset diff.relative
 
 git -C "$REPO1" add -A
 git -C "$REPO1" -c commit.gpgsign=false commit -q -m "tasks bookkeeping"

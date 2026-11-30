@@ -30,6 +30,20 @@ A `terminal` line ends the run: the engine records it, and the next
 `/wrap-up-session` on the branch starts a fresh run, while a run interrupted before its
 terminal line resumes where it stopped.
 
+## Record-only closure
+
+For `receipt: stale record-only`, resolve the target before reporting the
+observation. Run `gh_pr.py view <head-branch> --open --json baseRef -q .baseRef`
+using the wrap-up script. Use `origin/<baseRef>` for an open PR. Exit 1 uses the
+base selected for the new PR. Any other failure or a missing base leaves the
+target merge-base unknown. Use the freshly fetched target to compute
+`git merge-base <target> HEAD`.
+
+Report `{"receipt":"record-only","base":"<SHA printed by receipt.py check>","target_base":"<computed SHA>"}`.
+Omit `target_base` if it is unknown. The closure loop stops on missing or unequal
+SHAs. Matching SHAs advance to the full suite. The PR body carries
+`Quality receipt: no reviewable changes (tasks only)` for this path.
+
 ## Handovers
 
 When the branch's `## Plan:` block carries `> Handover:` blockquotes, the PR

@@ -40,7 +40,11 @@ run_case "receipt-valid" \
   '{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"receipt":"valid"}' "action run-suite"
 run_case "receipt-record-only" "$D0" \
-  '{"receipt":"record-only"}' "action run-suite"
+  '{"receipt":"record-only","base":"abc123","target_base":"abc123"}' "action run-suite"
+run_case "receipt-record-only-wrong-target" "$D0" \
+  '{"receipt":"record-only","base":"abc123","target_base":"def456"}' "terminal stopped state=receipt reason=record-only base mismatch"
+run_case "receipt-record-only-unknown-target" "$D0" \
+  '{"receipt":"record-only","base":"abc123"}' "terminal stopped state=receipt reason=record-only base mismatch"
 run_case "receipt-stale-full-not-gated" \
   '{"phase":"receipt","pr_open":false,"gated":false,"ci_rounds":0,"conflict_rounds":0,"deploy_reentries":0}' \
   '{"receipt":"stale","scope":"full"}' "action quality-gate scope=full"

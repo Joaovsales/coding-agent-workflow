@@ -35,7 +35,8 @@ which `table()`'s caller walks and verifies.
 Observation shapes (one dict key per phase, JSON on --observe; `ci` also takes
 the `mergeable` shapes, since watch-ci re-reads mergeability before it reports):
 
-    receipt:   {"receipt": "valid"|"record-only"|"hold"} | {"receipt": "stale", "scope": "delta"|"full"}
+    receipt:   {"receipt": "valid"|"hold"} | {"receipt": "stale", "scope": "delta"|"full"}
+             | {"receipt": "record-only", "base": "<receipt SHA>", "target_base": "<PR merge-base SHA>"}
     gate:      {"gate": "GO"|"HOLD-approved"|"HOLD"|"STOP"|"none"}
     approve:   {"approve": "approved"|"declined"}
     suite:     {"suite": "green"|"red"|"blocked"}
@@ -144,9 +145,26 @@ def go_end(state: Dict[str, Any], reason: str, label: Optional[str] = None) -> s
 _ALWAYS = lambda state: True  # noqa: E731
 
 
+def _record_only_base_matches(observation: Dict[str, Any]) -> bool:
+    base = observation.get("base")
+    return bool(base) and base == observation.get("target_base")
+
+
 def _rows() -> List[Any]:
     return [
-        ("receipt", lambda o: o.get("receipt") in ("valid", "record-only"), _ALWAYS, "suite"),
+        ("receipt", lambda o: o.get("receipt") == "valid", _ALWAYS, "suite"),
+        (
+            "receipt",
+            lambda o: o.get("receipt") == "record-only" and _record_only_base_matches(o),
+            _ALWAYS,
+            "suite",
+        ),
+        (
+            "receipt",
+            lambda o: o.get("receipt") == "record-only" and not _record_only_base_matches(o),
+            _ALWAYS,
+            "END:record-only base mismatch",
+        ),
         ("receipt", lambda o: o.get("receipt") == "hold", lambda s: not s.get("approved"), "approve"),
         (
             "receipt",

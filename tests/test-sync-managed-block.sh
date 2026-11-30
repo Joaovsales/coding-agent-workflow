@@ -304,7 +304,7 @@ caller_fixture="$(fixture_dir)"
 mkdir -p "$caller_fixture/.github/workflows"
 caller_path="$caller_fixture/.github/workflows/sync-workflow.yml"
 caller_check="$(printf '%s\n' "$step67" | sed -n '/^grep -nE /p')"
-for caller_key in uses '"uses"' "'uses'"; do
+for caller_key in uses 'uses ' '"uses"' "'uses'"; do
   printf '%s\n' 'jobs:' '  sync:' "    $caller_key: \"example-org/old-template/.github/workflows/sync-template.yml@master\"" > "$caller_path"
   run bash -c 'cd "$1" && bash -c "$2"' bash "$caller_fixture" "$caller_check"
   assert_exit 0 "sync: Step 6.7 flags an active reusable caller with key $caller_key"

@@ -105,13 +105,18 @@ assert_eq "0" "$(grep -c '^pr ' "$T/create.log" "$T/create2.log" | awk -F: '{s+=
   "create: no gh pr subcommand runs"
 
 # --- view: by number and by branch, the fields the prose reads ---------------
-ghpr view view 7 --json number,url,body,mergeable,headSha
+ghpr view view 7 --json number,url,body,mergeable,headSha,baseRef
 assert_exit 0 "view: an existing pull request exits 0"
 assert_contains "$output" '"number": 7' "view: number is read"
 assert_contains "$output" '"url": "https://github.com/'"$HERE"'/pull/7"' "view: url is html_url"
 assert_contains "$output" '"body": "Closes #91\n\n## Closure\n"' "view: body is the pull request body verbatim"
 assert_contains "$output" '"mergeable": "MERGEABLE"' "view: REST true reads MERGEABLE, the word the closure prose uses"
 assert_contains "$output" '"headSha": "abc123"' "view: headSha is head.sha"
+assert_contains "$output" '"baseRef": "master"' "view: baseRef is base.ref"
+
+ghpr view-open-target view routine/plan/9-x --open --json baseRef -q .baseRef
+assert_eq "develop" "$output" "view: an open PR supplies its actual target branch"
+assert_file_contains "$T/view-open-target.log" "state=open&per_page=1" "view: open lookup excludes closed PRs"
 assert_file_contains "$T/view.log" "api repos/$HERE/pulls/7" "view (AC10): a number is GET /pulls/{n}"
 
 ghpr view-q view 7 --json number,url -q .url

@@ -657,11 +657,11 @@ rename still name the old repository, a path GitHub no longer
 resolves for reusable workflows, so every weekly run ends `failure` with zero jobs.
 
 ```bash
-grep -nE "^[[:blank:]]+(uses|'uses'|\"uses\"):[[:blank:]]*['\"]?[^[:space:]#'\"]+/\.github/workflows/sync-template\.yml@[^[:space:]#'\"]+" .github/workflows/sync-workflow.yml 2>/dev/null
+grep -nE "^[[:blank:]]+(uses|'uses'|\"uses\")[[:blank:]]*:[[:blank:]]*['\"]?[^[:space:]#'\"]+/\.github/workflows/sync-template\.yml@[^[:space:]#'\"]+" .github/workflows/sync-workflow.yml 2>/dev/null
 ```
 
-No match: nothing to do. On a match, read the workflow and confirm that an
-active `jobs.<job_id>.uses` calls this template and that the workflow is scheduled.
+If the file exists, inspect the workflow even when the probe finds no match.
+Confirm an active `jobs.<job_id>.uses` calls this template and the workflow is scheduled.
 For a dedicated template caller, show the active line and ask before deleting
 `.github/workflows/sync-workflow.yml` (`git rm`). Include an approved deletion
 in the sync commit. Preserve customized workflows and their project-owned jobs.

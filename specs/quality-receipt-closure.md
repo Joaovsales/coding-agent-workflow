@@ -318,7 +318,8 @@ A tree-changing return to `receipt` (from `merge`, `repair` or `deploy`) resets 
 | From | Observation | To (action printed) |
 |------|-------------|---------------------|
 | `receipt` | `receipt: valid` | `suite` (`run-suite`) |
-| `receipt` | `receipt: record-only` (only `tasks/**` differ from the PR merge-base) | `suite` (`run-suite`), with no quality receipt issued |
+| `receipt` | `receipt: record-only`, `base` and `target_base` match (only `tasks/**` differ from the PR merge-base) | `suite` (`run-suite`), with no quality receipt issued |
+| `receipt` | `receipt: record-only`, missing or mismatched base | → end(`record-only base mismatch`) |
 | `receipt` | `receipt: hold` (`check` printed `stale verdict HOLD`), `approved` false | `approve` (`approve-hold`); `approved` ← true |
 | `receipt` | `receipt: hold`, `approved` true | → end(`hold not approved after approve`) |
 | `receipt` | `receipt: stale`, `scope: delta\|full`, `gated` false | `gate` (`quality-gate scope=…`); `gated` ← true |
