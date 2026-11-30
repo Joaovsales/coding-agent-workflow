@@ -3372,3 +3372,7 @@ Step ledger (routine `simplify`):
 - Completed: Integrated the stale sync caller retirement, quality receipt and Git hook fixes, fixture repairs, Mode B guidance, and citation checks in PR #499.
 - Pending: Final combined-tree checks and PR closure.
 - Carry-forward: #393 requires Windows evidence. #330, #437, and #453 retain separate work.
+
+## Session Summary — [2026-11-30] [023d2b2..d993313]
+
+- Completed: Carried forward the upstream changes already merged by PRs #505 and #508. The combined verification included both upstream changes.
