@@ -3367,7 +3367,7 @@ Step ledger (routine `simplify`):
 - Pending: Upstream pull request verification.
 - Carry-forward: Use each project's CI dependencies when evaluating a sync diff.
 
-## Session Summary — [2026-11-30] [d993313..5ffa604]
+## Session Summary — [2026-11-30] [d993313..c5f7e1b]
 
 - Completed: Integrated the stale sync caller retirement, quality receipt and Git hook fixes, fixture repairs, Mode B guidance, and citation checks in PR #499.
 - Pending: Final combined-tree checks and PR closure.

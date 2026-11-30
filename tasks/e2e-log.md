@@ -1994,16 +1994,16 @@ Spec: specs/project-visual-validator.md
 - AC-3 — Missing, outside and empty declarations all failed with diagnostics.
 - Evidence command: `bash tests/test-visual-validator.sh`.
 
-## CLI Walkthrough — Combined workflow fixes — 2026-11-30 5ffa604
+## CLI Walkthrough — Combined workflow fixes — 2026-11-30 c5f7e1b
 
-Commit: 5ffa6044416d919681d9e2e606af1ed6f4506052
+Commit: c5f7e1b43d5335f862803cbf966e91421b07214e
 Driver: repository test runner with isolated Git and CLI fixtures.
 
-- #496: The documented sync probe found an active legacy caller and ignored a commented example. `scripts/sync-impact.py` reported template changes without a workflow change. The retirement instructions preserve customized workflows and require confirmation before deletion.
-- #429: The receipt CLI refused to write or accept an empty review and reported the resolved base for a valid receipt.
+- #496: The documented sync probe found active callers with bare and quoted YAML keys and ignored a commented example. `scripts/sync-impact.py` reported template changes without a workflow change. The retirement instructions preserve customized workflows and require confirmation before deletion.
+- #429: The receipt CLI refused to write or accept an empty review and reported the resolved base for a valid receipt. For a tasks-only diff, the CLI issued no receipt and the closure engine proceeded to the full suite.
 - #452 and #482: Normal Git branch updates exercised the installed fixture hook, including new branches, fast-forwards, and refusal of non-fast-forwards. The fixture used isolated Git configuration.
 - #483: The candidate cancellation checks distinguished stopped hooks from live hooks.
 - #460: Mode B's checked instructions isolate the full prompts, manifest, and split output from the tuning agent.
-- #235, #309, and #357: The citation scanner accepted valid citations and diagnosed broken wrapped references, and the repository citation check passed.
+- #235, #309, and #357: The citation scanner accepted valid citations, diagnosed broken wrapped references, and refused links to headings inside fenced examples. The repository citation check passed.
 
 Windows was not run locally. No downstream workflow was changed.
