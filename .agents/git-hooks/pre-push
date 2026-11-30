@@ -8,7 +8,7 @@
 
 set -uo pipefail
 
-# git hands the pushed refs over stdin once; both the scan and the wrap-up gate read them.
+# git hands the pushed refs over stdin once; all per-ref checks share them.
 PUSH_REFS=$(cat)
 PUSH_REMOTE_URL="${2:-}"
 
@@ -112,15 +112,33 @@ EOF
 
 [ "${SKIP_PREPUSH:-0}" = "1" ] && exit 0
 
-# Block force pushes unless explicitly allowed.
-for arg in "$@"; do
-  if [[ "$arg" == "--force" || "$arg" == "-f" ]]; then
-    if [ "${ALLOW_FORCE_PUSH:-0}" != "1" ]; then
-      echo "BLOCKED: force push. Set ALLOW_FORCE_PUSH=1 to override." >&2
-      exit 1
-    fi
-  fi
-done
+# Git passes no push flags to hooks. Check the advertised destination tip
+# against the pushed commit for existing branch updates, using local objects.
+if [ "${ALLOW_FORCE_PUSH:-0}" != "1" ]; then
+  while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    case "$remote_sha" in *[!0]*) ;; *) continue ;; esac
+
+    # Disallow transports even on Git versions without GIT_NO_LAZY_FETCH.
+    GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-objects merge-base \
+      --is-ancestor -- "$remote_sha" "$local_sha" 2>/dev/null
+    case $? in
+      0) continue ;;
+      1)
+        if [ "$(git rev-parse --is-shallow-repository)" = "false" ]; then
+          echo "BLOCKED: non-fast-forward branch update to $remote_ref. Set ALLOW_FORCE_PUSH=1 to override." >&2
+          exit 1
+        fi
+        ;;
+    esac
+    echo "BLOCKED: cannot verify a fast-forward for $remote_ref (remote tip $remote_sha)." >&2
+    echo "Run git fetch for the push remote (use --unshallow if needed), then retry. Set ALLOW_FORCE_PUSH=1 to override." >&2
+    exit 1
+  done <<EOF
+$PUSH_REFS
+EOF
+fi
 
 # Gate scripts. A project makes its gates mandatory by naming them in package.json:
 #   "config": { "prepush": ["type-check", "lint", "test:fast"] }
