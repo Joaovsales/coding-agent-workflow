@@ -28,6 +28,14 @@ cand() { (cd "$REPO" && "$PY" "$SCRIPT" "$@" </dev/null 2>&1); }
 wt_count() { git -C "$REPO" worktree list --porcelain | grep -c '^worktree '; }
 path_of() { printf '%s\n' "$1" | awk -v c="candidates: $2 " 'index($0, c) == 1 { print $3 }'; }
 
+# A container's PID 1 may leave a killed hook in the process table as a zombie.
+hook_stopped() {
+  local pid
+  pid="$(cat "$1")" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  [[ "$(ps -o stat= -p "$pid" 2>/dev/null)" =~ ^[[:space:]]*Z ]] || ! kill -0 "$pid" 2>/dev/null
+}
+
 # fill <open output> — c1: 3 src lines, passes; c2: 1 src line plus 1 line
 # outside the Surface, passes; c3: 1 src line, fails (no src/ok marker).
 fill() {
@@ -193,7 +201,7 @@ case "$(uname -s)" in
     assert_file_exists "$mark" "the bootstrap was running before cancellation"
     kill -TERM "$pid"; wait "$pid"; st=$?
     assert_true "a terminated open exits non-zero" -- test "$st" -ne 0
-    assert_false "the in-flight bootstrap is settled, not orphaned" -- kill -0 "$(cat "$hookpid")"
+    assert_true "the in-flight bootstrap hook has stopped" -- hook_stopped "$hookpid"
     assert_eq 1 "$(wt_count)" "a terminated open leaves no candidate worktree registered"
     assert_file_absent "$(dirname "$REPO")/$(basename "$REPO")-slice-4-c1" "the in-flight candidate directory is removed"
     rm "$hook"
@@ -207,7 +215,7 @@ case "$(uname -s)" in
     for _ in $(seq 1 100); do [ -e "$mark" ] && break; sleep 0.1; done
     kill -TERM "$pid"; wait "$pid"; st=$?
     assert_true "an open cancelled under a TERM-ignoring hook exits non-zero" -- test "$st" -ne 0
-    assert_false "a TERM-ignoring hook is killed before open returns" -- kill -0 "$(cat "$hookpid")"
+    assert_true "a TERM-ignoring hook is killed before open returns" -- hook_stopped "$hookpid"
     sleep 3  # past the hook's own 3 s sleep: a surviving hook would have written by now
     assert_file_absent "$late" "the hook never runs on after open returns"
     assert_file_absent "$(dirname "$REPO")/$(basename "$REPO")-slice-5-c1" "nothing recreates the candidate directory"
@@ -233,7 +241,7 @@ try:
 except SystemExit as exc:
     print('exit', exc.code)" "$SCRIPTS_DIR" "$mark" </dev/null 2>&1)"
     assert_contains "$pending" "exit 143" "a cancellation pending at the unmask ends open"
-    assert_false "the just-started bootstrap is settled" -- kill -0 "$(cat "$hookpid")"
+    assert_true "the just-started bootstrap is settled" -- hook_stopped "$hookpid"
     sleep 1.5
     assert_file_absent "$late" "its hook never runs on after open returns"
     assert_file_absent "$(dirname "$REPO")/$(basename "$REPO")-slice-6-c1" "and never recreates the candidate directory"
