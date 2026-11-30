@@ -1994,9 +1994,9 @@ Spec: specs/project-visual-validator.md
 - AC-3 — Missing, outside and empty declarations all failed with diagnostics.
 - Evidence command: `bash tests/test-visual-validator.sh`.
 
-## CLI Walkthrough — Combined workflow fixes — 2026-11-30 49553dd
+## CLI Walkthrough — Combined workflow fixes — 2026-11-30 ac975a5
 
-Commit: 49553dde7d4f88a4a28259c16d2bc64d335e0559
+Commit: ac975a51bcea8bc45119713a9a5b5e4e1dc07c4b
 Driver: repository test runner with isolated Git and CLI fixtures.
 
 - #496: The documented sync probe found active callers with bare and quoted YAML keys and ignored a commented example. `scripts/sync-impact.py` reported template changes without a workflow change. The retirement instructions preserve customized workflows and require confirmation before deletion.
