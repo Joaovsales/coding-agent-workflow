@@ -378,7 +378,9 @@ path.parent.mkdir()
 adapter = str(path.parent / "jplugin-agentic-development-session-start.py")
 unrelated = {"type": "command", "command": "echo unrelated"}
 other_adapter = {"type": "command", "command": "python3 /other/jplugin-agentic-development-session-start.py"}
-group = {"matcher": "startup", "hooks": [unrelated, {"type": "command", "command": f"'/old environment/bin/python' {shlex.quote(adapter)}"}, other_adapter]}
+personal_script = {"type": "command", "command": f"python3 /personal/check-config.py {shlex.quote(adapter)}"}
+compound = {"type": "command", "command": f"python3 /personal/check-config.py && python3 {shlex.quote(adapter)}"}
+group = {"matcher": "startup", "hooks": [unrelated, {"type": "command", "command": f"'/old environment/bin/python' {shlex.quote(adapter)}"}, personal_script, compound, other_adapter]}
 duplicates = {"hooks": [
     {"type": "command", "command": f'/usr/bin/env python3 "{adapter}"'},
     {"type": "command", "command": shlex.quote(adapter)},
@@ -391,10 +393,11 @@ data = json.loads(path.read_text())
 hooks = data["hooks"]["SessionStart"]
 commands = [h["command"] for g in hooks for h in g["hooks"]]
 assert commands.count(canonical) == 1, commands
-assert len(commands) == 3, commands
+assert len(commands) == 5, commands
 assert not any("old environment" in c for c in commands), commands
 assert hooks[0]["hooks"][0] == unrelated
 assert hooks[0]["hooks"][-1] == other_adapter
+assert hooks[0]["hooks"][2:4] == [personal_script, compound], hooks
 assert hooks[0]["matcher"] == "startup"
 assert data["personal"] is True
 before = path.read_bytes()

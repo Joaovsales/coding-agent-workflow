@@ -193,8 +193,15 @@ def _reconcile_session_start(groups: list, command: str) -> None:
             managed = (
                 tokens
                 and tokens[-1] == adapter
-                and (len(tokens) == 1 or re.fullmatch(r"python(?:\d+(?:\.\d+)*)?(?:\.exe)?", launcher))
-                and "-c" not in tokens and "-m" not in tokens
+                # Only simple invocations identify the adapter as the script;
+                # other scripts and compound commands may use its path as data.
+                and (
+                    len(tokens) == 1
+                    or (
+                        len(invocation) == 2
+                        and re.fullmatch(r"python(?:\d+(?:\.\d+)*)?(?:\.exe)?", launcher)
+                    )
+                )
             )
             if managed:
                 if registered:

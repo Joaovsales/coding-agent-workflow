@@ -14,3 +14,5 @@ Status: fixed — 2026-11-30. Issue: https://github.com/Joaovsales/jplugin-agent
 The direct synthetic merger reproduction produced two SessionStart groups when only the launcher changed. The installer regression then failed because the stored command referenced the disposable environment. Both failed before the fix and pass afterward in `tests/test-codex-install.sh`.
 
 The regression covers quoted adapter and interpreter paths with spaces, duplicate launchers, a separate adapter path, unrelated hook order and group metadata, byte-identical reinstall, and execution after deleting the activating environment. Match the installed adapter path rather than its basename; preserve hooks belonging to other installations.
+
+Independent review found that matching the final pathname also replaced an unrelated Python script receiving that pathname as data. Reconciliation now requires a simple direct adapter invocation or a Python launcher with exactly the adapter script operand; personal scripts and compound shell commands remain unchanged. The public reviewer reproduction and the installer preservation fixture fail on the first PR head and pass after the correction.

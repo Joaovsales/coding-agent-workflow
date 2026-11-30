@@ -1349,3 +1349,9 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Completed: #510 implementation and focused installer regression (56 assertions); affected suite (4 files).
 - Pending: full suite, publication and coordinator-owned independent five-lens quality review.
 - Carry-forward: do not merge; retain ownership through CI and review corrections.
+
+### [2026-11-30] — #510 independent review correction
+
+- Confirmed the independent review reproduction: a personal Python script receiving the adapter pathname as data was replaced by the original reconciliation.
+- Added red/green installer coverage for that script and a compound Python shell command, then restricted replacement to simple adapter invocations.
+- Pending: independent reviewer recheck and revised-head CI; PR remains draft and must not be merged.
