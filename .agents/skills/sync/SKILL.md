@@ -657,14 +657,16 @@ rename still name the old repository, a path GitHub no longer
 resolves for reusable workflows, so every weekly run ends `failure` with zero jobs.
 
 ```bash
-grep -n 'uses:.*sync-template\.yml' .github/workflows/sync-workflow.yml 2>/dev/null
+grep -nE "^[[:blank:]]+uses:[[:blank:]]*['\"]?[^[:space:]#'\"]+/\.github/workflows/sync-template\.yml@[^[:space:]#'\"]+" .github/workflows/sync-workflow.yml 2>/dev/null
 ```
 
-No match: nothing to do. On a match, show the line and ask before deleting
-`.github/workflows/sync-workflow.yml` (`git rm`); the delete joins the sync commit.
-A caller the user keeps must use
+No match: nothing to do. On a match, read the workflow and confirm that an
+active `jobs.<job_id>.uses` calls this template and that the workflow is scheduled.
+For a dedicated template caller, show the active line and ask before deleting
+`.github/workflows/sync-workflow.yml` (`git rm`). Include an approved deletion
+in the sync commit. Preserve customized workflows and their project-owned jobs.
+If a caller stays, ask before updating only its stale reusable workflow reference to
 `Joaovsales/jplugin-agentic-development/.github/workflows/sync-template.yml@master`.
-Never edit a caller that does not call `sync-template.yml`.
 
 ### Step 7 — Optional: Re-wire graphify
 

@@ -117,9 +117,10 @@ tuning round, and the tuned variant.
    It refuses fewer than four, writes the manifest and prints the sets and
    `split: fingerprint <hex>` (`fingerprint` in JSON output). The orchestrator,
    before dispatching any tuning, records `Manifest fingerprint: <hex>` in the
-   eval report header outside the tuning agent's write surface. Keep the
-   manifest with the evidence outside the tuning agent's working directory, in
-   a location the agent cannot read. Omit the manifest from the tuning brief.
+   eval report header outside the tuning agent's write surface. Keep the full
+   prompt file, manifest, and split output outside the tuning agent's working
+   directory, in a location the agent cannot read. Give the tuning agent only
+   the tuning prompts, and keep all holdout material out of its brief and logs.
    Never ask the tuning agent to recompute the expected fingerprint. Tune the
    candidate on the tuning prompts only — never tune on the holdout, and never
    read a holdout output until the variant is frozen.

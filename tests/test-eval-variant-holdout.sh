@@ -303,7 +303,7 @@ assert_prose_contains "$SKILL" "before dispatching any tuning" "SKILL.md: the fi
 
 sed -n '/^## Mode B /,/^## Mode C /p' "$SKILL" > "$TMP/mode-b.md"
 assert_prose_contains "$TMP/mode-b.md" "An orchestrator that rewrites its own recorded fingerprint is out of scope" "Mode B: states the fingerprint trust boundary"
-assert_prose_contains "$TMP/mode-b.md" "outside the tuning agent's working directory, in a location the agent cannot read" "Mode B: keeps the manifest out of the tuning agent's files"
-assert_prose_contains "$TMP/mode-b.md" "Omit the manifest from the tuning brief" "Mode B: keeps the manifest out of the tuning brief"
+assert_prose_contains "$TMP/mode-b.md" "prompt file, manifest, and split output outside the tuning agent's working directory, in a location the agent cannot read" "Mode B: isolates every artifact containing holdout prompts"
+assert_prose_contains "$TMP/mode-b.md" "keep all holdout material out of its brief and logs" "Mode B: keeps holdout prompts out of the tuning brief and logs"
 
 finish

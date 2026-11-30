@@ -545,7 +545,7 @@ Next: /wrap-up-session
 ### Sub-Agent Failure (hangs, silent stops, compaction conflicts)
 
 A sub-agent that **hangs** returns nothing, so no null-check fallback fires and a parallel phase stalls (`.agents/references/subagent-resilience.md`
-§ *The failure that matters*, § *Conflicts with compaction and compression layers*). Before any dispatch, apply its § *Dispatch checklist*.
+§ *The failure that matters: a hang is not an error*, § *Conflicts with compaction and compression layers*). Before any dispatch, apply its § *Dispatch checklist*.
 
 - **Implementation failure**: Retry once with additional context. If still failing, surface to user and pause.
 - **Test regression**: Fix with `code-debugger`. Max 3 fix attempts per regression (see circuit breaker).

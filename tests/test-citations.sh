@@ -42,7 +42,7 @@ cd "$1" || exit
 import re
 from pathlib import Path
 
-CITE = re.compile(r"`([^`\n]+\.md|/[a-z0-9-]+)` § \*([^*]+?)\*")
+CITE = re.compile(r"`([^`\n]+\.md|/[a-z0-9-]+)`\s+§\s+\*([^*]+?)\*")
 HEADING = re.compile(r"^#{2,3} (.+?)\s*$|^\*\*([^*\n]+?)\.?\*\*", re.M)
 
 def collapse(s):
@@ -91,8 +91,10 @@ MD
 cat > "$fixture/.agents/skills/citation-example/guide.md" <<'MD'
 `/citation-example` § *5. A
 wrapped heading*
-`/citation-example` § *Missing heading*
-`/missing-skill` § *Main heading*
+`/citation-example`
+§ *Missing heading*
+`/missing-skill` §
+*Main heading*
 `SKILL.md` § *Bold label*
 MD
 cat > "$fixture/AGENTS.md" <<'MD'
@@ -100,7 +102,7 @@ cat > "$fixture/AGENTS.md" <<'MD'
 MD
 expected="$(cat <<'REPORT'
 FAIL .agents/skills/citation-example/guide.md:3 cites `/citation-example` § *Missing heading* — no such heading in .agents/skills/citation-example/SKILL.md
-FAIL .agents/skills/citation-example/guide.md:4 cites `/missing-skill` § *Main heading* — file not found
+FAIL .agents/skills/citation-example/guide.md:5 cites `/missing-skill` § *Main heading* — file not found
 COUNT 5
 REPORT
 )"
