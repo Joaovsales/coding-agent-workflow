@@ -12,11 +12,11 @@ prose about state is not state.
 | Signal | Weight | Matches | Why it suggests a machine |
 |---|---|---|---|
 | `modal-switch` | 4 | `switch (x.status)`, `match self.mode`, `case "$state" in` | behavior chosen by state — the machine's dispatch table |
-| `state-enum` | 4 | `enum OrderStatus`, `class Phase(Enum)`, `type Mode =` | named states exist; the transitions are usually elsewhere |
-| `modal-assign` | 3 | `status = "paid"`, `this.phase: 'idle'`, `STATE=done` | a write to a modal variable is a transition |
+| `state-enum` | 4 | `enum ConnState`, `class Phase(Enum)`, `type Mode =` | named states exist; the transitions are usually elsewhere |
+| `modal-assign` | 3 | `status = "open"`, `this.phase: 'idle'`, `STATE=done` | a write to a modal variable is a transition |
 | `modal-compare` | 3 | `status === 'pending'`, `mode == "x"`, `[ "$state" -eq 1 ]` | a guard on a modal variable |
 | `transition-call` | 3 | `setStatus(`, `.dispatch(`, `.send(`, `transition_to(` | an explicit move, often called from many places |
-| `flag-assign` | 2 | `isPaid = true`, `in_block = 1`, `OWNS_LOCK=1`, `build_done = False` | boolean flags read together form states |
+| `flag-assign` | 2 | `isOpen = true`, `in_block = 1`, `OWNS_LOCK=1`, `build_done = False` | boolean flags read together form states |
 | `flag-guard` | 2 | `if (!this.isReady`, `while not in_block`, `if [ "$OWNS_LOCK"` | a flag that gates which code may run |
 | `toggle` | 2 | `infence = !infence` | a two-state parser machine |
 | `marker-file` | 2 | `mkdir "$LOCK"`, `[ -f "$SENTINEL" ]`, `rm -f done.stamp`, `.exists()` on a lock | state kept on disk, shared across processes |

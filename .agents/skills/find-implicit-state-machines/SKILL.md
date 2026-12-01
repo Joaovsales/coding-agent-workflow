@@ -10,9 +10,9 @@ harness: universal
 
 An explicit state machine declares its states and the legal moves between them. An
 implicit one emerges from functions scattered across files, each flipping a flag or
-writing a status — and together they allow moves nobody designed: an order shipped
-before it is paid, two handlers changing it at once. Unit and integration tests pass,
-because no test drives the path nobody thought existed. This skill finds those
+writing a status — and together they allow moves nobody designed: a connection that
+reopens after it was closed, two handlers changing it at once. Unit and integration
+tests pass, because no test drives the path nobody thought existed. This skill finds those
 machines, writes each one down, and names the paths that should not be possible.
 
 **Never modify application code.** Read, run the helper, write only
@@ -20,8 +20,11 @@ machines, writes each one down, and names the paths that should not be possible.
 
 `scripts/state_machines.py` (Python 3 standard library) does the deterministic
 work: `scan` ranks files, `check` validates the findings and computes the flags,
-`tla` writes the Phase 4 skeleton; paths resolve from the repository root. Without
-Python, do the same ranking by hand with the patterns in `references/signals.md`.
+`tla` writes the Phase 4 skeleton; paths resolve from the repository root. It ships
+inside this skill, so the commands below write `<skill-dir>` for the directory that
+holds this SKILL.md — replace it with that path wherever the skill is installed (the
+harness names it when it loads the skill). Without Python, do the same ranking by
+hand with the patterns in `references/signals.md`.
 
 One run completes Phases 1–3. Re-running refreshes the file: keep a machine's
 `name` stable across runs so a reader can diff findings over time.
@@ -31,7 +34,7 @@ One run completes Phases 1–3. Re-running refreshes the file: keep a machine's
 1. **Scope.** Whole repository by default; the user's paths narrow it (`--path`, repeatable).
 2. **Rank.**
    ```bash
-   python3 .agents/skills/find-implicit-state-machines/scripts/state_machines.py scan [--path <p>]... [--limit 40]
+   python3 <skill-dir>/scripts/state_machines.py scan [--path <p>]... [--limit 40]
    ```
    It lists files through `git ls-files --cached --others --exclude-standard` (so
    `.gitignore` holds), skips vendor, generated (`@generated`, `DO NOT EDIT`),
@@ -65,17 +68,17 @@ Write `.jplugin/state-machines/findings.json` (create the directory):
   "head": "<git rev-parse --short HEAD>",
   "scope": ["."],
   "findings": [{
-    "name": "Order lifecycle",
-    "files": ["src/order.js:2", "src/checkout.js"],
-    "states": ["pending", "paid", "shipped", "cancelled"],
-    "transitions": [{"from": "pending", "to": "paid", "via": "pay() at src/order.js:4", "tested": true}],
-    "entry": "pending",
-    "exit": ["shipped", "cancelled"],
+    "name": "Connection lifecycle",
+    "files": ["src/conn.js:2", "src/reconnect.js"],
+    "states": ["connecting", "open", "closing", "closed"],
+    "transitions": [{"from": "connecting", "to": "open", "via": "onHandshake() at src/conn.js:4", "tested": true}],
+    "entry": "connecting",
+    "exit": ["closed"],
     "tested": "UNTESTED",
-    "tests": ["tests/order.test.js"],
+    "tests": ["tests/conn.test.js"],
     "confidence": "HIGH",
-    "hidden": [{"from": "pending", "to": "shipped", "via": "ship() at src/order.js:11",
-                "why": "ship() never checks isPaid", "tested": false}]
+    "hidden": [{"from": "closed", "to": "open", "via": "onHandshake() at src/conn.js:4",
+                "why": "a late handshake reopens the socket: onHandshake() never checks closed", "tested": false}]
   }],
   "dismissed": [{"path": "src/form.js", "reason": "one flag, one writer — not a machine"}]
 }
@@ -107,7 +110,7 @@ fires in a state where its effect is wrong, an exit state that can be left. Cite
 line; say in `why` which guard is missing. Then run:
 
 ```bash
-python3 .agents/skills/find-implicit-state-machines/scripts/state_machines.py check --write
+python3 <skill-dir>/scripts/state_machines.py check --write
 ```
 
 `check` refuses (exit 1) a transition to an undeclared state, a file or a cited
@@ -127,10 +130,10 @@ or Phase 4.
 ## Phase 4 — Bridge to formal verification (on request)
 
 Only when the user asks to verify a found machine (`--verify "<name>"`, or "verify
-the order lifecycle"):
+the connection lifecycle"):
 
 ```bash
-python3 .agents/skills/find-implicit-state-machines/scripts/state_machines.py tla --name "<name>"
+python3 <skill-dir>/scripts/state_machines.py tla --name "<name>"
 ```
 
 It writes `tla/<Module>.tla` and `.cfg` beside the findings: one action per

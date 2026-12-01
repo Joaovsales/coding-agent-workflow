@@ -198,4 +198,4 @@ behaviour will pass while the skill is broken.
 | Monolithic SKILL.md | Extract techniques into reference docs at >150 lines |
 | No "When NOT to use" section | Add off-ramps so the skill scales to actual complexity |
 | Prose that fails the admission rules | Delete it — see *Prose Admission Rules* above |
-| Executed path that assumes cwd is the skill dir | Paths in `bash` fences run from the project root; name the canonical `.agents/skills/...` path (`tests/test-skill-references.sh` enforces this) |
+| Executed path that assumes cwd is the skill dir | Paths in `bash` fences run from the project root; name the canonical `.agents/skills/...` path (`tests/test-skill-references.sh` enforces this); a skill installed on its own (`npx skills add`) names its own helper as `<skill-dir>/scripts/...`, defined once as the directory holding its SKILL.md |
