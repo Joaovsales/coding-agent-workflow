@@ -1355,3 +1355,9 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Confirmed the independent review reproduction: a personal Python script receiving the adapter pathname as data was replaced by the original reconciliation.
 - Added red/green installer coverage for that script and a compound Python shell command, then restricted replacement to simple adapter invocations.
 - Pending: independent reviewer recheck and revised-head CI; PR remains draft and must not be merged.
+
+### [2026-11-30] — Task registry summary refresh
+
+- Preserved omitted index summaries and validated changed existing rows before persistence.
+- Exercised explicit clearing, preview/apply refusal and both GitHub creation paths with disposable CLI fixtures.
+- Learning: [Distinguish an omitted index summary from an explicit empty update](solutions/bugs/distinguish-an-omitted-index-summary-from-an-explicit-empty-update.md).

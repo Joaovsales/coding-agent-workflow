@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import List, Optional, Tuple
 
-from .index import load_index_strict, render_row
-from .model import Task, is_valid_id, slugify_id
+from .index import IndexRefresh, load_index_strict, render_row
+from .model import DEFAULT_KIND, Task, is_valid_id, slugify_id
 from .providers.base import ProviderError, ProviderUnavailable, preserve_labels
 from .routines import is_escalated
 
@@ -201,25 +201,11 @@ def _persist(target, task: Task, existing: Optional[Task]) -> Task:
     return target.update_task(task)
 
 
-def _published_ref(config, task_id: str):
-    """The external address the index already records for this ID, if any.
-
-    When the provider is unreachable or its approval gate is shut, the canonical
-    body falls back to the local store — which has never heard of a task that was
-    published to GitHub on an earlier run. Left alone, the merge carries
-    `external=None` and :func:`_sync_index` rewrites the row *without* its link:
-    the issue still exists upstream, but nothing in the repository points at it
-    any more, and the next reachable run mints a second one.
-
-    The index is the only place that remembers, so it is where we look.
-    """
-    row = load_index_strict(config.path(config.index_path), config.index_path).by_id(task_id)
-    return None if row is None else row.task.external
-
-
-def _sync_index(config, task: Task) -> str:
+def _sync_index(config, task: Task, *, refresh: Optional[IndexRefresh] = None) -> str:
     """Add or refresh the one compact row that points at this task."""
     index = load_index_strict(config.path(config.index_path), config.index_path)
+    if refresh is not None:
+        return index.apply_refresh(task.id, refresh)
     row = index.by_id(task.id)
     if row is None:
         index.append_row(task)
@@ -236,13 +222,15 @@ def upsert_task_result(registry, task: Task, apply: bool) -> UpsertResult:
     return _upsert_task_result(registry, task, apply, preserve_existing=True)
 
 
-def upsert_task(registry, task: Task, apply: bool) -> Tuple[List[str], int]:
+def upsert_task(registry, task: Task, apply: bool, *, keep_summary: bool = False) -> Tuple[List[str], int]:
     """Compatible human-oriented wrapper, including legacy reopen behavior."""
-    result = _upsert_task_result(registry, task, apply, preserve_existing=False)
+    result = _upsert_task_result(registry, task, apply, preserve_existing=False, keep_summary=keep_summary)
     return list(result.lines), result.code
 
 
-def _upsert_task_result(registry, task: Task, apply: bool, preserve_existing: bool) -> UpsertResult:
+def _upsert_task_result(
+    registry, task: Task, apply: bool, preserve_existing: bool, *, keep_summary: bool = False
+) -> UpsertResult:
     if not is_valid_id(task.id):
         line = f"upsert: {task.id!r} is not a valid task id"
         return UpsertResult(UpsertDisposition.FAILED, detail=line, lines=(line,), code=2)
@@ -259,7 +247,9 @@ def _upsert_task_result(registry, task: Task, apply: bool, preserve_existing: bo
         status = provider.discover()
         destination = resolve_destination(provider.name, gate, status.available)
         target = provider if destination == EXTERNAL else _local_provider(config, gate)
-        published = _published_ref(config, task.id)
+        index = load_index_strict(config.path(config.index_path), config.index_path)
+        row = index.by_id(task.id)
+        published = row.task.external if row else None
         lookup = published if destination == EXTERNAL else None
         existing = _existing(target, task.id, lookup)
     except (ProviderError, ProviderUnavailable) as exc:
@@ -271,8 +261,21 @@ def _upsert_task_result(registry, task: Task, apply: bool, preserve_existing: bo
         return preserved
     merge = _merge_blocker if preserve_existing else _merge
     merged, action = merge(existing, task)
+    # Pending local storage keeps the already-published issue address.
     if published is not None and published.provider == provider.name:
         merged = merged.with_(external=published)
+
+    refresh = None
+    # An external create obtains its address from the provider. Keep the
+    # creation path, including publication of an unlinked, prewritten row.
+    if not preserve_existing and merged.external is not None and (
+        existing is not None or (row is not None and destination == LOCAL_PENDING)
+    ):
+        projected = merged
+        if target.name == LOCAL and existing is not None and merged.kind == DEFAULT_KIND:
+            # The local writer carries its stored kind when given the default.
+            projected = merged.with_(kind=existing.kind)
+        refresh = index.plan_refresh(row, projected, keep_summary=keep_summary)
 
     if not apply:
         # The applied line reports what happened ("created"); the preview reports
@@ -308,7 +311,7 @@ def _upsert_task_result(registry, task: Task, apply: bool, preserve_existing: bo
     if preserve_existing:
         return _structured_success(config, target, destination, action, written)
 
-    lines = [f"upsert: {action} {written.id} ({destination}); {_sync_index(config, written)}"]
+    lines = [f"upsert: {action} {written.id} ({destination}); {_sync_index(config, written, refresh=refresh)}"]
     if destination == LOCAL_PENDING:
         lines.append(
             f"upsert: external publication pending — {provider.name} "

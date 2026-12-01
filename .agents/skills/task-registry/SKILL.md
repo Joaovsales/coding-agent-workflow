@@ -188,6 +188,13 @@ a Markdown body. Each round-trips through the
 local provider's metadata block or a managed section, so re-running replaces the
 record instead of accreting a second copy beside the first.
 
+Omit `--summary` to keep the summary on an existing task update. Supply
+`--summary ''` to clear the index summary. When an update rewrites the row,
+it puts the summary after the link and dependencies. Preview and apply
+refuse before writing if the updated fields cannot round-trip in this layout.
+A shorter summary can resolve a row-length refusal. Wording that uses a row
+delimiter may need an edit.
+
 Where the canonical body lands follows the project's **existing** write policy
 and never widens it: an external provider whose policy already permits unattended
 writes gets the task and the index links it; otherwise the local Markdown record

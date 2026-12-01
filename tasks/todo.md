@@ -3376,3 +3376,14 @@ Step ledger (routine `simplify`):
 ## Session Summary — [2026-11-30] [023d2b2..d993313]
 
 - Completed: Carried forward the upstream changes already merged by PRs #505 and #508. The combined verification included both upstream changes.
+
+## Session Summary — [2026-11-30] [73a1325..b0ac7c9]
+
+- Completed: #497 existing task update fix, CLI walkthrough, and independent quality gate.
+- Pending: pull request checks and review.
+- Carry-forward: refresh preflight mirrors the local provider's default-kind rule.
+
+## Session Summary — [2026-11-30] [73a1325..e64b845] — closure repair 1
+
+- Completed: #497 GitHub fixtures explicitly approve only the intended external writes.
+- Pending: revised-head CI checks.
