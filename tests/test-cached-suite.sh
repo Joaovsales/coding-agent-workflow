@@ -497,18 +497,17 @@ assert_file_exists "$CLAIM" "a non-directory claim: left intact"
 # path, and the printed command's operand is that one path — checked in a
 # disposable fixture by reading the rendering back, never by running it.
 SPACED="$BOX/with space'and quote/repo"
-mkdir -p "$SPACED"
-git -C "$SPACED" init -q >/dev/null 2>&1
-printf 'one\n' > "$SPACED/file.txt"
-git -C "$SPACED" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
-  -c core.autocrlf=false add -A >/dev/null 2>&1
-git -C "$SPACED" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
-  -c core.autocrlf=false commit -q -m init >/dev/null 2>&1
+# A copy of the library's fixture repository, at a path holding a space and a quote:
+# the invariant in tests/test-lib.sh keeps repository creation inside the library, so
+# this case reuses the library's repository instead of making its own.
+mkdir -p "${SPACED%/*}"
+cp -r "$FIX/." "$SPACED/"
 # Derived from the same query the wrapper runs. The owner is a pid that has
 # verifiably exited, so the claim is abandoned — this case is about how the path is
 # printed, not about guessing whether a process exists.
 SPACED_CLAIM="$(git -C "$SPACED" rev-parse --path-format=absolute --git-common-dir)/cached-suite/lock"
 SPACED_DEAD="$(bash -c 'printf %s $$')"
+rm -rf "$SPACED_CLAIM"
 mkdir -p "$SPACED_CLAIM"
 printf '%s 2026-01-01T00:00:00Z\n' "$SPACED_DEAD" > "$SPACED_CLAIM/owner"
 OUT="$( (cd "$SPACED" && bash "$SCRIPT" -- true) 2>&1 )"; STATUS=$?
