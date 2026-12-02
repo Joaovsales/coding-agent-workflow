@@ -501,13 +501,17 @@ SPACED="$BOX/with space'and quote/repo"
 # the invariant in tests/test-lib.sh keeps repository creation inside the library, so
 # this case reuses the library's repository instead of making its own.
 mkdir -p "${SPACED%/*}"
-cp -r "$FIX/." "$SPACED/"
-# Derived from the same query the wrapper runs. The owner is a pid that has
-# verifiably exited, so the claim is abandoned — this case is about how the path is
-# printed, not about guessing whether a process exists.
-SPACED_CLAIM="$(git -C "$SPACED" rev-parse --path-format=absolute --git-common-dir)/cached-suite/lock"
+cp -r "$FIX/." "$SPACED/" || fail "spaced checkout: the fixture copy failed"
+# The claim this case writes and clears is derived from the copy's own `.git`, never
+# from Git discovery: if the copy left an empty directory, discovery would climb to the
+# enclosing repository and a recursive delete would then remove *this clone's* claim.
+# Git is asked to confirm the copied repository's directory instead of choosing it.
+assert_eq "$SPACED/.git" \
+  "$(git -C "$SPACED" rev-parse --path-format=absolute --git-common-dir)" \
+  "space-and-quote checkout: git resolves the copy's own repository directory"
+SPACED_CLAIM="$SPACED/.git/cached-suite/lock"
 SPACED_DEAD="$(bash -c 'printf %s $$')"
-rm -rf "$SPACED_CLAIM"
+rm -rf "$SPACED/.git/cached-suite"
 mkdir -p "$SPACED_CLAIM"
 printf '%s 2026-01-01T00:00:00Z\n' "$SPACED_DEAD" > "$SPACED_CLAIM/owner"
 OUT="$( (cd "$SPACED" && bash "$SCRIPT" -- true) 2>&1 )"; STATUS=$?
