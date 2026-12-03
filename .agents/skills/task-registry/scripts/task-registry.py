@@ -610,13 +610,6 @@ def _blocker_line(registry: Registry, blocker) -> str:
     return BLOCKER_LINES[blocker.reason].format(name=name, ref=blocker.reference)
 
 
-def _claim_issue_is_closed(registry: Registry, task: Task) -> bool:
-    """Use GitHub's issue state for claim safety, not a configured status mapping."""
-    if registry.provider.name == "github" and "github_issue_state" in task.extra:
-        return task.extra["github_issue_state"] == "closed"
-    return task.is_terminal
-
-
 def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
     """Write the claim label, then best-effort repair GitHub's native status."""
     config = registry.config
@@ -648,6 +641,9 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
         ), 1
 
     already_claimed = has_label(task.labels, config.claim_label)
+    if already_claimed and registry.provider.name != "github":
+        return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
+
     owner_labels = tuple(
         label for label in task.labels if not has_label((label,), config.claim_label)
     )
@@ -661,7 +657,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
         ), 1
 
     if already_claimed:
-        if _claim_issue_is_closed(registry, task):
+        if registry.provider.claim_issue_is_closed(task):
             return f"claim: {task_ref} already carries {config.claim_label}; closed issue left unchanged", 0
         run_url = _claim_run_url(registry) if registry.provider.name == "github" else None
         needs_followup = config.mirror_claim_status or bool(run_url)
@@ -690,7 +686,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
                 return message, 0
         return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
 
-    if _claim_issue_is_closed(registry, task):
+    if registry.provider.claim_issue_is_closed(task):
         return f"task-registry: refusing to claim {task_ref} — it is closed", 1
 
     labels = tuple(add_unique_labels(task.labels, (config.claim_label,)))

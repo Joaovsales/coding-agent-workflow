@@ -661,6 +661,38 @@ assert_file_contains "$F_LOCAL_CLAIM/tasks/details/42.md" "in-progress" \
 assert_eq "" "$(cat "$F_LOCAL_CLAIM/gh.log")" \
   "claim: a local-provider claim makes no GitHub API calls"
 
+# The GitHub-specific retry and closed-state guards must not change local
+# provider behavior: a done task remains claimable, and an existing claim is
+# still a no-op even if its kind label was later reclassified.
+F_LOCAL_DONE_CLAIM="$(gh_project)"
+fixture_copy task-registry/task-tracking-local.md "$F_LOCAL_DONE_CLAIM/docs/task-tracking.md"
+mkdir -p "$F_LOCAL_DONE_CLAIM/tasks/details"
+cat > "$F_LOCAL_DONE_CLAIM/tasks/details/42.md" <<'EOF'
+# Done local task
+
+- status: done
+- labels: bug
+EOF
+local_done_claim="$(run_claim "$F_LOCAL_DONE_CLAIM" 42 --routine fix --apply --approve)"; local_done_code=$?
+assert_eq "0" "$local_done_code" "claim: a local task with done status retains its successful fresh-claim behavior"
+assert_file_contains "$F_LOCAL_DONE_CLAIM/tasks/details/42.md" "in-progress" \
+  "claim: a done local task receives the configured claim label"
+
+F_LOCAL_RECLASSIFIED_CLAIM="$(gh_project)"
+fixture_copy task-registry/task-tracking-local.md "$F_LOCAL_RECLASSIFIED_CLAIM/docs/task-tracking.md"
+mkdir -p "$F_LOCAL_RECLASSIFIED_CLAIM/tasks/details"
+cat > "$F_LOCAL_RECLASSIFIED_CLAIM/tasks/details/42.md" <<'EOF'
+# Reclassified local task
+
+- labels: enhancement, in-progress
+EOF
+local_reclassified_claim="$(run_claim "$F_LOCAL_RECLASSIFIED_CLAIM" 42 --routine fix --apply --approve)"; local_reclassified_code=$?
+assert_eq "0" "$local_reclassified_code" "claim: an already-claimed local task retains its no-op after reclassification"
+assert_contains "$local_reclassified_claim" "already carries in-progress" \
+  "claim: local retry returns before checking the task's new routine owner"
+assert_not_contains "$(cat "$F_LOCAL_RECLASSIFIED_CLAIM/tasks/details/42.md")" "bug" \
+  "claim: the already-claimed local task is not rewritten"
+
 F_CLAIM="$(gh_project)"
 write_config "$F_CLAIM" <<'EOF'
 EOF
@@ -1224,7 +1256,6 @@ assert_contains "$malformed_label_entry" "malformed label entry" \
 F_URL="$(gh_project)"
 write_config "$F_URL" <<'EOF'
 EOF
-set_claim_status_mirror "$F_URL" false
 write_labels "$F_URL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
 cat > "$F_URL/ghdata/issue-42.json" <<'EOF'
@@ -1254,6 +1285,10 @@ import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 comments = json.loads(path.read_text(encoding="utf-8"))
 comments[1]["body"] += "\nTriage note: continue tracking this run."
+comments[1]["body"] = comments[1]["body"].replace(
+    "https://github.com/fixture-owner/fixture-repo/actions/runs/12345",
+    "[Run](<https://github.com/fixture-owner/fixture-repo/actions/runs/12345>)",
+)
 path.write_text(json.dumps(comments), encoding="utf-8")
 PY
 again_comment="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; again_comment_code=$?
@@ -1318,9 +1353,9 @@ PY
 assert_eq "all attribution API calls bind to github.com" "$host_bound_calls" \
   "claim: comment history, identity lookup and comment POST each bind to the verified host"
 assert_not_contains "$(cat "$F_URL/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
-  "claim: explicit mirror off makes no native issue-status API reads"
+  "claim: omitted mirror setting makes no native issue-status API reads"
 assert_not_contains "$(cat "$F_URL/gh.log")" '"status": "In progress"' \
-  "claim: explicit mirror off makes no native issue-status API writes"
+  "claim: omitted mirror setting makes no native issue-status API writes"
 
 F_BAD_ISSUE_URL="$(gh_project)"
 write_config "$F_BAD_ISSUE_URL" <<'EOF'

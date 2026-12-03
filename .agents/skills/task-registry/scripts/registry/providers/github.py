@@ -335,6 +335,10 @@ class GitHubProvider(TrackerProvider):
             return
         self._add_issue_labels(self._number(task.external), additions)
 
+    def claim_issue_is_closed(self, task: Task) -> bool:
+        """Interpret the GitHub adapter's validated native issue state."""
+        return task.extra.get("github_issue_state") == "closed"
+
     def sync_claim_status(self, task: Task) -> Tuple[str, bool]:
         """Return status outcome and whether the fresh issue read found it closed."""
         if task.external is None:
@@ -800,12 +804,20 @@ def _native_status_name(issue: Dict, error: str) -> str:
 
 
 def _contains_exact_url(body: str, url: str) -> bool:
-    """Find a URL only when it is a separate URI token, not a longer URL prefix."""
-    uri_characters = re.escape("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                               "0123456789-._~:/?#[]@!$&'()*+,;=%")
-    return re.search(
-        rf"(?<![{uri_characters}]){re.escape(url)}(?![{uri_characters}])", body
-    ) is not None
+    """Find an exact URI token or Markdown link destination."""
+    uri_characters = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                      "0123456789-._~:/?#[]@!$&'()*+,;=%")
+    for match in re.finditer(re.escape(url), body):
+        before, after = body[:match.start()], body[match.end():]
+        if ((not before or before[-1] not in uri_characters)
+                and (not after or after[0] not in uri_characters)):
+            return True
+        # A Markdown destination is delimited by `](` and `)` or `](<` and `>)`;
+        # its punctuation is not part of the destination URL.
+        if (before.endswith("](") or before.endswith("](<")) and (
+                after.startswith(")") or after.startswith(">)")):
+            return True
+    return False
 
 
 def closing_references_in(body: str) -> List[Tuple[str, str]]:
