@@ -335,8 +335,8 @@ class GitHubProvider(TrackerProvider):
             return
         self._add_issue_labels(self._number(task.external), additions)
 
-    def sync_claim_status(self, task: Task, comment: Optional[str] = None) -> str:
-        """Best-effort native status and run attribution after the durable label write."""
+    def sync_claim_status(self, task: Task) -> str:
+        """Best-effort native status synchronization after the durable label write."""
         if task.external is None:
             raise ProviderError(f"github: cannot update status for {task.id} — no issue reference")
         number = self._number(task.external)
@@ -345,7 +345,7 @@ class GitHubProvider(TrackerProvider):
             "gh", "api", "--header", version_header, self._path("issues", number)
         ])
         if (current.get("state") or "").casefold() != "open":
-            return "native status skipped (issue is not open); attribution skipped"
+            return "native status skipped (issue is not open)"
 
         status_value = current.get("status") or {}
         status = status_value.get("name", "") if isinstance(status_value, dict) else str(status_value)
@@ -372,47 +372,51 @@ class GitHubProvider(TrackerProvider):
         else:
             result = f"status preserved ({status})"
 
-        if comment:
-            try:
-                comments, complete = self._paged(f"issues/{number}/comments", 300)
-            except ProviderError as exc:
-                return f"{result}; attribution skipped (comment history unavailable: {_unprefixed(exc)})"
-            if not complete:
-                return f"{result}; attribution skipped (comment history exceeds safe lookup limit)"
-            if not all(
-                isinstance(entry, dict)
-                and isinstance(entry.get("body"), str)
-                and isinstance(entry.get("user"), dict)
-                for entry in comments
-            ):
-                return f"{result}; attribution skipped (comment authorship could not be verified)"
-            try:
-                identity = self._json(["gh", "api", "user"])
-                login = identity.get("login") or ""
-            except ProviderError as exc:
-                return f"{result}; attribution skipped (authenticated author unavailable: {_unprefixed(exc)})"
-            if not isinstance(login, str) or not login:
-                return f"{result}; attribution skipped (authenticated author unavailable)"
-            run_id = re.search(r"/actions/runs/(\d+)$", comment)
-            if not run_id:
-                return f"{result}; attribution skipped (run URL is not canonical)"
-            marker = f"<!-- task-registry:claim run={run_id.group(1)} -->"
-            if not any(
-                marker in (entry.get("body") or "")
-                and (entry.get("user") or {}).get("login", "").casefold() == login.casefold()
-                for entry in comments
-            ):
-                try:
-                    self.gate.authorize(f"comment on issue #{number} for claim", self.name)
-                    self._write("POST", self._path("issues", number, "comments"), {
-                        "body": f"{marker}\nClaimed task {task.id}: {comment}"
-                    })
-                except ProviderError as exc:
-                    return f"{result}; attribution failed ({_unprefixed(exc)})"
-                result += "; comment added"
-            else:
-                result += "; run comment already present from authenticated user"
         return result
+
+    def add_claim_attribution(self, task: Task, run_url: str) -> str:
+        """Add one authenticated, run-scoped Actions link without reading issue status."""
+        if task.external is None:
+            return "attribution skipped (issue reference unavailable)"
+        number = self._number(task.external)
+        try:
+            comments, complete = self._paged(f"issues/{number}/comments", 300)
+        except ProviderError as exc:
+            return f"attribution skipped (comment history unavailable: {_unprefixed(exc)})"
+        if not complete:
+            return "attribution skipped (comment history exceeds safe lookup limit)"
+        if not all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("body"), str)
+            and isinstance(entry.get("user"), dict)
+            for entry in comments
+        ):
+            return "attribution skipped (comment authorship could not be verified)"
+        try:
+            identity = self._json(["gh", "api", "user"])
+            login = identity.get("login") or ""
+        except ProviderError as exc:
+            return f"attribution skipped (authenticated author unavailable: {_unprefixed(exc)})"
+        if not isinstance(login, str) or not login:
+            return "attribution skipped (authenticated author unavailable)"
+        run_id = re.search(r"/actions/runs/(\d+)$", run_url)
+        if not run_id:
+            return "attribution skipped (run URL is not canonical)"
+        marker = f"<!-- task-registry:claim run={run_id.group(1)} -->"
+        if any(
+            marker in (entry.get("body") or "")
+            and (entry.get("user") or {}).get("login", "").casefold() == login.casefold()
+            for entry in comments
+        ):
+            return "run comment already present from authenticated user"
+        try:
+            self.gate.authorize(f"comment on issue #{number} for claim", self.name)
+            self._write("POST", self._path("issues", number, "comments"), {
+                "body": f"{marker}\nClaimed task {task.id}: {run_url}"
+            })
+        except ProviderError as exc:
+            return f"attribution failed ({_unprefixed(exc)})"
+        return "comment added"
 
     def close_task(self, task: Task, resolution: str = "done") -> Task:
         if task.external is None:

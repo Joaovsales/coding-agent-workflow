@@ -3396,7 +3396,7 @@ Step ledger (routine `simplify`):
 ### Slice 1/1 — GitHub claim write
 - [x] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
 
-> Handover: revised e005ac4..71f45a1 — unsupported/null preview status is a successful skip; closed issues and wrong-routine retries do not write; unapproved idempotent retry remains a successful no-op; attribution requires a matching GitHub.com run, complete comments and authenticated author; fake-CLI regression passed 296 assertions. The GET-to-PATCH status race remains because GitHub documents no conditional unsafe-method requests.
+> Handover: opt-in revision adds `[routines] mirror_claim_status` (absent/off skips status API calls); labels and optional attribution remain independent. Explicit on retains unsupported/null handling, closed-state and ownership guards, approved retry repair, and authenticated run-scoped attribution. Fake CLI passed 303 assertions; Python compilation and diff check passed. The GET-to-PATCH status race remains because GitHub documents no conditional unsafe-method requests; pending coordinator re-review and clearance.
 
 ## Session Summary — [2026-12-03] [99bd798..608efe7]
 - Completed: GitHub claim status synchronization, retry/partial-failure handling and Actions run comments; focused fake-CLI regression (269 assertions).
@@ -3407,3 +3407,8 @@ Step ledger (routine `simplify`):
 - Completed: addressed Claude Opus 5.5 and Sol 6.2 review findings; fake-CLI regression (296 assertions), Python compilation, slice validation/readiness and diff check passed.
 - Pending: independent re-review and explicit review clearance; quality receipt, classification, full suite, E2E evidence and PR remain gated on clearance.
 - Carry-forward: GitHub's REST API does not support conditional headers on PATCH; the fresh GET narrows, but cannot eliminate, a concurrent close/status-change race.
+
+## Session Summary — [2026-12-03] GitHub claim status opt-in revision
+- Completed: repository opt-in switch, separate optional attribution, docs/spec updates and fake-CLI proof (303 assertions); Python compilation and diff check passed.
+- Pending: coordinator review clearance before quality receipt, classification, full suite, E2E evidence and PR.
+- Carry-forward: no conditional PATCH guard exists; the fresh GET narrows but cannot eliminate the concurrent state-change race.

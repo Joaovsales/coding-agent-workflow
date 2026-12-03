@@ -657,20 +657,26 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
     if already_claimed:
         if task.is_terminal:
             return f"claim: {task_ref} already carries {config.claim_label}; closed issue left unchanged", 0
-        if apply_writes and registry.provider.name == "github" and not registry.provider.gate.open:
-            return (
-                f"claim: {task_ref} already carries {config.claim_label}; no write made, "
-                "native status repair requires --approve"
-            ), 0
-        if apply_writes and registry.provider.name == "github":
+        run_url = _claim_run_url(registry) if registry.provider.name == "github" else None
+        needs_followup = config.mirror_claim_status or bool(run_url)
+        if apply_writes and registry.provider.name == "github" and needs_followup:
+            if not registry.provider.gate.open:
+                required = "native status repair" if config.mirror_claim_status else "run attribution"
+                if config.mirror_claim_status and run_url:
+                    required = "native status repair and run attribution"
+                return (
+                    f"claim: {task_ref} already carries {config.claim_label}; no write made, "
+                    f"{required} requires --approve"
+                ), 0
             try:
-                outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
+                outcomes = _claim_github_followups(registry, task, run_url)
             except ProviderError as exc:
                 return (
                     f"claim: {task_ref} already carries {config.claim_label}; label is intact, "
                     f"but native status repair failed — {exc}"
                 ), 1
-            return f"claim: {task_ref} already carries {config.claim_label}; {outcome}", 0
+            if outcomes:
+                return f"claim: {task_ref} already carries {config.claim_label}; {'; '.join(outcomes)}", 0
         return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
 
     if task.is_terminal:
@@ -681,11 +687,22 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
     message = f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}"
     if registry.provider.name == "github":
         try:
-            outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
+            outcomes = _claim_github_followups(registry, task, _claim_run_url(registry))
         except ProviderError as exc:
             return f"{message}; label write succeeded, but native status update failed — {exc}", 1
-        message += f"; {outcome}"
+        if outcomes:
+            message += f"; {'; '.join(outcomes)}"
     return message, 0
+
+
+def _claim_github_followups(registry, task, run_url: Optional[str]):
+    """Apply enabled status mirroring and independent optional run attribution."""
+    outcomes = []
+    if registry.config.mirror_claim_status:
+        outcomes.append(registry.provider.sync_claim_status(task))
+    if run_url:
+        outcomes.append(registry.provider.add_claim_attribution(task, run_url))
+    return outcomes
 
 
 def _claim_run_url(registry: Registry) -> Optional[str]:

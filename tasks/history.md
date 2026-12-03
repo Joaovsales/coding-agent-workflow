@@ -1376,3 +1376,11 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Verified `python3 -m py_compile` and `bash tests/test-routine-selectors.sh` (296 passed); no real issue was mutated.
 - Residual limitation for re-review: GitHub REST does not support conditional headers on `PATCH`; a close or later-status change after the fresh GET can race with the write. The code skips closed/non-queue states observed at the GET and the docs state the residual risk.
 - Pending: coordinator re-review and explicit clearance before quality receipt, classification, full suite, E2E evidence or PR.
+
+### [2026-12-03] — GitHub claim status opt-in review revision
+
+- Added `[routines] mirror_claim_status`, defaulting off; claim labels and optional verified Actions attribution remain independent.
+- Updated the specification and task-tracking docs; fake CLI proves absent/off make no status API calls and opt-in retains guarded mirroring.
+- Verified Python compilation, `bash tests/test-routine-selectors.sh` (303 passed), and `git diff --check`; no real issue was mutated.
+- Remaining for reviewer judgment: a close or later-status change can race between the fresh GET and PATCH because GitHub documents no conditional PATCH support.
+- Pending: revised-head reviewer clearance before quality receipt, classification, full suite, E2E evidence or PR.

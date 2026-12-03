@@ -62,6 +62,27 @@ write_config() {
   rm "$conf.ini"
 }
 
+set_claim_status_mirror() {
+  local d="$1" value="$2"
+  "$PY" - "$d/docs/task-tracking.md" "$value" <<'PY'
+import pathlib, re, sys
+
+path = pathlib.Path(sys.argv[1])
+value = sys.argv[2]
+text = path.read_text(encoding="utf-8")
+match = re.search(r"(```ini\n)(.*?)(```)", text, re.DOTALL)
+if not match:
+    raise SystemExit("fixture config has no fenced INI block")
+ini = match.group(2)
+if re.search(r"(?m)^\[routines\]\s*$", ini):
+    ini = re.sub(r"(?m)^mirror_claim_status\s*=.*\n", "", ini)
+    ini = re.sub(r"(?m)^\[routines\]\s*$", "[routines]\nmirror_claim_status = " + value, ini)
+else:
+    ini += "\n[routines]\nmirror_claim_status = " + value + "\n"
+path.write_text(text[:match.start(2)] + ini + text[match.end(2):], encoding="utf-8")
+PY
+}
+
 run_selectors() {
   local d="$1"; shift
   ( cd "$d" && PATH="$d/bin:$PATH" GH_MOCK_DIR="$d/ghdata" GH_MOCK_LOG="$d/gh.log" \
@@ -86,6 +107,7 @@ print("selector-union:", ",".join(selected))
 print("domains-equal:", sorted(DEFAULT_KIND_PRECEDENCE) == selected)
 print("routines:", ",".join(sorted(DEFAULT_SELECTORS)))
 print("claim:", config.claim_label)
+print("mirror-claim-status:", config.mirror_claim_status)
 print("escalation:", config.escalation_label)
 print("kinds-mapping-to-task:", ",".join(sorted(
     label for label, kind in DEFAULT_KIND_LABELS.items() if kind == "task")) or "none")
@@ -107,6 +129,8 @@ assert_not_contains "$defaults" "routines: build" \
   "AC12: build ships no selector, so it cannot fail this gate"
 assert_contains "$defaults" "claim: in-progress" \
   "Concurrency: the claim label defaults to in-progress"
+assert_contains "$defaults" "mirror-claim-status: False" \
+  "claim status mirroring is opt-in by default"
 assert_contains "$defaults" "escalation: needs-investigation" \
   "AC11: the investigation hold ships with a nonblank default label"
 
@@ -575,6 +599,7 @@ run_claim() {
 F_CLAIM="$(gh_project)"
 write_config "$F_CLAIM" <<'EOF'
 EOF
+set_claim_status_mirror "$F_CLAIM" true
 write_labels "$F_CLAIM" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cat > "$F_CLAIM/ghdata/issues.json" <<'EOF'
 [
@@ -660,6 +685,7 @@ assert_not_contains "$(cat "$F_CLAIM/gh.log")" "--method" \
 F_REVIEW="$(gh_project)"
 write_config "$F_REVIEW" <<'EOF'
 EOF
+set_claim_status_mirror "$F_REVIEW" true
 write_labels "$F_REVIEW" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_CLAIM/ghdata/issues.json" "$F_REVIEW/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","status":{"id":8,"name":"In review","category":"started"},"labels":[{"name":"bug"}]}' \
@@ -674,6 +700,7 @@ assert_not_contains "$(cat "$F_REVIEW/gh.log")" '"status": "In progress"' \
 F_UNAPPROVED="$(gh_project)"
 write_config "$F_UNAPPROVED" <<'EOF'
 EOF
+set_claim_status_mirror "$F_UNAPPROVED" true
 sed -i.bak 's/require_write_approval = false/require_write_approval = true/' "$F_UNAPPROVED/docs/task-tracking.md"
 rm -f "$F_UNAPPROVED/docs/task-tracking.md.bak"
 write_labels "$F_UNAPPROVED" bug enhancement design-decision simplify tech-debt documentation now next in-progress
@@ -690,6 +717,7 @@ assert_not_contains "$(cat "$F_UNAPPROVED/gh.log")" "--method" \
 F_CLOSED="$(gh_project)"
 write_config "$F_CLOSED" <<'EOF'
 EOF
+set_claim_status_mirror "$F_CLOSED" true
 write_labels "$F_CLOSED" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cat > "$F_CLOSED/ghdata/issues.json" <<'EOF'
 [{"number":42,"title":"Closed","state":"closed","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
@@ -707,6 +735,7 @@ assert_not_contains "$(cat "$F_CLOSED/gh.log")" "--method" \
 F_PARTIAL="$(gh_project)"
 write_config "$F_PARTIAL" <<'EOF'
 EOF
+set_claim_status_mirror "$F_PARTIAL" true
 write_labels "$F_PARTIAL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_CLAIM/ghdata/issues.json" "$F_PARTIAL/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -728,6 +757,7 @@ assert_contains "$retried" "status set to In progress" "claim: retry repairs mis
 F_URL="$(gh_project)"
 write_config "$F_URL" <<'EOF'
 EOF
+set_claim_status_mirror "$F_URL" false
 write_labels "$F_URL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -742,10 +772,15 @@ assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[
   "claim: retry does not duplicate its marked comment"
 assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
   "claim: comment uses the supplied matching Actions URL"
+assert_not_contains "$(cat "$F_URL/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
+  "claim: explicit mirror off makes no native issue-status API reads"
+assert_not_contains "$(cat "$F_URL/gh.log")" '"status": "In progress"' \
+  "claim: explicit mirror off makes no native issue-status API writes"
 
 F_UNSUPPORTED="$(gh_project)"
 write_config "$F_UNSUPPORTED" <<'EOF'
 EOF
+set_claim_status_mirror "$F_UNSUPPORTED" true
 write_labels "$F_UNSUPPORTED" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_UNSUPPORTED/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -763,6 +798,7 @@ assert_contains "$unsupported_retry" "run comment already present" "claim: unsup
 F_FOREIGN="$(gh_project)"
 write_config "$F_FOREIGN" <<'EOF'
 EOF
+set_claim_status_mirror "$F_FOREIGN" true
 write_labels "$F_FOREIGN" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_FOREIGN/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -775,6 +811,7 @@ assert_not_contains "$(cat "$F_FOREIGN/gh.log")" "comments" \
 F_COMMENT_READ="$(gh_project)"
 write_config "$F_COMMENT_READ" <<'EOF'
 EOF
+set_claim_status_mirror "$F_COMMENT_READ" true
 write_labels "$F_COMMENT_READ" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_COMMENT_READ/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -787,6 +824,7 @@ assert_contains "$comment_read_failure" "attribution skipped" \
 F_NO_USER="$(gh_project)"
 write_config "$F_NO_USER" <<'EOF'
 EOF
+set_claim_status_mirror "$F_NO_USER" true
 write_labels "$F_NO_USER" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_NO_USER/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -799,6 +837,7 @@ assert_contains "$no_user" "authenticated author unavailable" \
 F_LONG_COMMENTS="$(gh_project)"
 write_config "$F_LONG_COMMENTS" <<'EOF'
 EOF
+set_claim_status_mirror "$F_LONG_COMMENTS" true
 write_labels "$F_LONG_COMMENTS" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_LONG_COMMENTS/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -814,6 +853,7 @@ assert_not_contains "$(cat "$F_LONG_COMMENTS/gh.log")" '--method POST repos/fixt
 F_SPOOF="$(gh_project)"
 write_config "$F_SPOOF" <<'EOF'
 EOF
+set_claim_status_mirror "$F_SPOOF" true
 write_labels "$F_SPOOF" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_SPOOF/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
@@ -834,6 +874,12 @@ printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":
   > "$F_PRIVATE/ghdata/issue-42.json"
 private_context="$(ORCA_SESSION_ID=orca_session_id:private GITHUB_REPOSITORY=fixture-owner/fixture-repo run_claim "$F_PRIVATE" 42 --routine fix --apply --approve)"; private_code=$?
 assert_eq "0" "$private_code" "claim: a private Orca session alone does not break the claim"
+assert_file_contains "$F_PRIVATE/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: absent mirror setting still writes the configured claim label"
+assert_not_contains "$(cat "$F_PRIVATE/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
+  "claim: absent mirror setting makes no native status API reads"
+assert_not_contains "$(cat "$F_PRIVATE/gh.log")" '"status": "In progress"' \
+  "claim: absent mirror setting makes no native status API writes"
 assert_not_contains "$(cat "$F_PRIVATE/gh.log")" "comments" \
   "claim: private Orca session IDs do not create shareable comments"
 
@@ -1223,6 +1269,8 @@ for tree in .agents; do
     "AC12: $tree template documents the [routines.selectors] section"
   assert_file_contains "$tmpl" "claim_label" \
     "AC12: $tree template documents the claim label"
+  assert_file_contains "$tmpl" "mirror_claim_status = true" \
+    "claim status mirroring is documented as an explicit opt-in"
   assert_file_contains "$tmpl" "escalation_label" \
     "AC13: $tree template documents the investigation hold label"
   assert_file_contains "$tmpl" "kind_precedence" \

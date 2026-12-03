@@ -48,15 +48,17 @@ simplify = /make-it-simpler, /plan, /build, /quality-gate, /wrap-up-session
 build = /build, /quality-gate, /wrap-up-session
 ```
 
-GitHub claims keep the configured claim label and set native issue status to
-`In progress` when the repository supports GitHub's issue-status preview. A 200
-response with a null status is treated as an unsupported-preview skip, so the
-successful label claim remains successful. Retries repair queue or missing
-status, preserve `In review` and later states, and leave an issue closed. If
-GitHub Actions supplies a matching GitHub.com run context, the claim adds one
-deduplicated comment when the complete comment history and authenticated author
-can be verified; otherwise attribution is skipped with a warning. Local
-providers and dry runs do not write to GitHub.
+GitHub claims always keep the configured claim label. Native status mirroring is
+opt-in: add `mirror_claim_status = true` under `[routines]` to enable it; an
+absent or false value makes no status-mirroring reads or writes. When enabled,
+claims set native issue status to `In progress` when the repository supports
+GitHub's issue-status preview. A 200 response with a null status is a non-fatal
+unsupported-preview skip. Retries repair queue or missing status, preserve `In
+review` and later states, and leave closed issues unchanged. This status switch
+does not control optional run attribution: a matching GitHub Actions run can
+still be linked in one deduplicated comment when the complete comment history
+and authenticated author can be verified; otherwise attribution is skipped
+with a warning. Local providers and dry runs do not write to GitHub.
 
 Status reads and writes use REST API version `2026-03-10`; GitHub documents issue
 statuses as a public preview. The API does not support conditional headers on

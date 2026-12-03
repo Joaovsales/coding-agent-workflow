@@ -1,7 +1,9 @@
 ---
 implementation_paths:
   - .agents/skills/task-registry/scripts/task-registry.py
+  - .agents/skills/task-registry/scripts/registry/config.py
   - .agents/skills/task-registry/scripts/registry/providers/github.py
+  - .agents/skills/task-registry/templates/task-tracking.md
   - tests/test-routine-selectors.sh
   - tests/fixtures/task-registry/gh
   - docs/task-tracking.md
@@ -15,17 +17,17 @@ A successful GitHub issue claim keeps the configured claim label and also sets t
 
 ## Behavior
 
-GitHub claim eligibility, label choice and approval remain unchanged. After the configured claim label is successfully written, the command requests native `In progress` status only when a fresh read finds the issue open and its status unset, `Backlog`, or `Todo`. A 200 response with a null status is a non-fatal unsupported-preview skip; a failed write reports that the label succeeded and leaves status repair available. Existing `In review` and later statuses are preserved.
+GitHub claim eligibility, label choice and approval remain unchanged. Native status mirroring is opt-in through `[routines] mirror_claim_status = true`; absent or false settings make no status-mirroring reads or writes. When enabled, a successful claim requests native `In progress` only when a fresh read finds the issue open and its status unset, `Backlog`, or `Todo`. A 200 response with a null status is a non-fatal unsupported-preview skip; a failed write reports that the label succeeded and leaves status repair available. Existing `In review` and later statuses are preserved.
 
-An already-claimed retry verifies routine ownership independently of the claim label. Without approval, it remains a successful no-op and explains that repair requires `--approve`. A closed issue is never newly claimed or attributed. When GitHub Actions provides a matching GitHub.com repository and run context, a concise claim comment links to that run; deduplication is scoped to the run and authenticated GitHub user. If comment history is truncated or the authenticated author cannot be verified, attribution is skipped with a warning and the claim succeeds.
+An already-claimed retry verifies routine ownership independently of the claim label. Without approval, it remains a successful no-op and explains that repair requires `--approve`. A closed issue is never newly claimed or status-mirrored. When GitHub Actions provides a matching GitHub.com repository and run context, a concise claim comment links to that run independently of the status mirror; deduplication is scoped to the run and authenticated GitHub user. If comment history is truncated or the authenticated author cannot be verified, attribution is skipped with a warning and the claim succeeds.
 
 ## Inputs
 
-The existing `task-registry claim <ref> --routine <name> --apply --approve` inputs and optional standard GitHub Actions environment variables.
+The existing claim command, optional `[routines] mirror_claim_status` boolean, and optional standard GitHub Actions environment variables.
 
 ## Outputs
 
-The existing claim result includes whether the configured label and native issue status were written or already present. A partial failure identifies the successful label write and the status failure.
+The existing claim result always reports the configured label write. Native status results appear only when opted in. A partial status failure identifies the successful label write; optional attribution outcomes remain independent.
 
 ## Edge Cases
 
@@ -33,6 +35,7 @@ The existing claim result includes whether the configured label and native issue
 - A successful label write followed by status failure is reported as partial success; retry can set status without duplicating the label.
 - A status update ignored by a repository outside the preview is a non-fatal unsupported-status skip; an HTTP error remains a partial failure repairable by retry.
 - A closed issue is refused before a fresh label write and is skipped before any status or attribution write.
+- An absent or false `mirror_claim_status` setting skips all status-mirror reads and writes while leaving claim labels and optional attribution unchanged.
 - A comment lookup over its safe page cap or without authenticated-user identity skips the optional comment without failing the claim.
 - A failed label write does not attempt status or comment writes.
 - Missing, malformed, or mismatched runtime URL inputs produce no comment.
@@ -47,6 +50,7 @@ The existing claim result includes whether the configured label and native issue
 | 3 | Which statuses may be changed on retry? | Only missing, `Backlog`, or `Todo`. | assumed | This repairs partial status writes while preserving review and later progress. |
 | 4 | Can the status write be made conditional on the fresh issue state? | No; read immediately before `PATCH`, skip closed issues, and document the residual race. | assumed | GitHub documents conditional headers for safe reads and says unsafe-method conditionals are unsupported. |
 | 5 | When is an Actions comment safe to post or deduplicate? | Matching GitHub.com repository/run URL, complete comment lookup, and authenticated GitHub user identity; otherwise skip. | user | This prevents foreign-origin links, spoofed markers, and duplicate comments. |
+| 6 | Is native status mirroring enabled by default? | No; a repository must set `[routines] mirror_claim_status = true`. | user | The owner chose per-repository opt-in; absent and false settings leave native status untouched. |
 
 ## Risks
 
@@ -56,7 +60,7 @@ The existing claim result includes whether the configured label and native issue
 
 ## Acceptance Criteria
 
-- AC1: A new eligible GitHub claim writes the configured label and requests native `In progress` status.
+- AC1: A new eligible GitHub claim always writes the configured label; it requests native `In progress` only when `mirror_claim_status` is true.
 - AC2: Existing `In review` and later statuses are not reset, including on an idempotent retry.
 - AC3: A failed status write after a successful label write reports partial success; retry can repair status.
 - AC4: A valid matching Actions run URL creates one concise comment and retries do not duplicate it; private or malformed runtime values create no comment.
@@ -65,11 +69,14 @@ The existing claim result includes whether the configured label and native issue
 - AC7: Unsupported status responses are non-fatal, preserve a successful claim, and do not block optional attribution.
 - AC8: Closed issues and retries owned by another routine trigger no status or attribution writes; an unapproved already-claimed retry remains a successful no-op.
 - AC9: Comment dedupe is run-scoped and authenticated-author-scoped; truncated history and foreign HTTPS origins skip attribution without failing the claim.
+- AC10: Missing and explicit false settings cause no native status-mirror API reads or writes; run attribution remains separately available; explicit true retains guarded mirroring behavior.
 
 ## Implementation Paths
 
 - `.agents/skills/task-registry/scripts/task-registry.py` — claim orchestration, safe retries and runtime URL selection.
+- `.agents/skills/task-registry/scripts/registry/config.py` — load the per-repository, opt-in mirror setting with a false default.
 - `.agents/skills/task-registry/scripts/registry/providers/github.py` — GitHub status and deduplicated comment operations through REST.
+- `.agents/skills/task-registry/templates/task-tracking.md` — document the opt-in configuration switch.
 - `tests/test-routine-selectors.sh` — actual CLI regression coverage against its fake `gh` provider.
 - `docs/task-tracking.md` — document configured claim label behavior and native status preview limitation.
 
@@ -79,13 +86,13 @@ Sizing: 1 slice. Ceiling: per `slice/references/sizing.md`. Over: none.
 
 | # | Slice | Delivers | Surface | Blocked by | ACs | Verify | Size |
 |---|-------|----------|---------|------------|-----|--------|------|
-| 1 | GitHub claim write | Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note | `.agents/skills/task-registry/scripts/task-registry.py`, `.agents/skills/task-registry/scripts/registry/providers/github.py`, `tests/test-routine-selectors.sh`, `tests/fixtures/task-registry/gh`, `docs/task-tracking.md` | — | 1–9 | `bash tests/test-routine-selectors.sh` | 5 files · 1 system · 9 ACs |
+| 1 | GitHub claim write | Opt-in native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note | `.agents/skills/task-registry/scripts/task-registry.py`, `.agents/skills/task-registry/scripts/registry/config.py`, `.agents/skills/task-registry/scripts/registry/providers/github.py`, `.agents/skills/task-registry/templates/task-tracking.md`, `tests/test-routine-selectors.sh`, `tests/fixtures/task-registry/gh`, `docs/task-tracking.md` | — | 1–10 | `bash tests/test-routine-selectors.sh` | 7 files · 1 system · 10 ACs |
 
 ## Plan
 
 Invoke `/build` for `specs/github-claim-status.md`.
 Plan: `## Plan: GitHub claim status` in `tasks/todo.md`, 1 slice, ready set 1.
-Files: `.agents/skills/task-registry/scripts/task-registry.py`, `.agents/skills/task-registry/scripts/registry/providers/github.py`, `tests/test-routine-selectors.sh`, `tests/fixtures/task-registry/gh`, `docs/task-tracking.md`.
+Files: `.agents/skills/task-registry/scripts/task-registry.py`, `.agents/skills/task-registry/scripts/registry/config.py`, `.agents/skills/task-registry/scripts/registry/providers/github.py`, `.agents/skills/task-registry/templates/task-tracking.md`, `tests/test-routine-selectors.sh`, `tests/fixtures/task-registry/gh`, `docs/task-tracking.md`.
 Instructions:
 1. `/build`'s pre-flight links the feature issue: one upsert, only when `slice.py link` prints `unlinked <id>`. The planning session filed nothing.
 2. Build the ready set, then each slice its blockers release. A slice edits only its Surface in § Build Order.
