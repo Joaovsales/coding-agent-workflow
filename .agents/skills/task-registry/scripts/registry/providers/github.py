@@ -391,7 +391,10 @@ class GitHubProvider(TrackerProvider):
         """Add one authenticated, run-scoped Actions link without reading issue status."""
         if task.external is None:
             return "attribution skipped (issue reference unavailable)"
-        number = self._number(task.external)
+        try:
+            number = self._number(task.external)
+        except ProviderError as exc:
+            return f"attribution skipped (issue reference could not be verified: {_unprefixed(exc)})"
         if not isinstance(task.external.url, str):
             return "attribution skipped (provider host or repository could not be verified)"
         try:

@@ -1376,6 +1376,92 @@ assert_file_contains "$F_BAD_ISSUE_URL/gh.log" \
 assert_not_contains "$(cat "$F_BAD_ISSUE_URL/gh.log")" "issues/42/comments" \
   "claim: an issue with a non-string REST URL makes no comment API calls"
 
+# An already-claimed retry must keep optional attribution optional even when
+# GitHub's loaded issue reference has no usable number. Required write paths
+# still reject the same malformed reference before any label or status write.
+for bad_number in missing null wrong-type; do
+  F_BAD_ATTRIBUTION_NUMBER="$(gh_project)"
+  write_config "$F_BAD_ATTRIBUTION_NUMBER" <<'EOF'
+EOF
+  set_claim_status_mirror "$F_BAD_ATTRIBUTION_NUMBER" false
+  write_labels "$F_BAD_ATTRIBUTION_NUMBER" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+  cat > "$F_BAD_ATTRIBUTION_NUMBER/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Already claimed","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"},{"name":"in-progress"}],"assignees":[],"body":""}]
+EOF
+  python3 - "$F_BAD_ATTRIBUTION_NUMBER/ghdata/issue-42.json" "$bad_number" <<'PY'
+import json, pathlib, sys
+
+issue = {
+    "title": "Already claimed",
+    "state": "open",
+    "html_url": "https://github.com/fixture-owner/fixture-repo/issues/42",
+    "body": "",
+    "labels": [{"name": "bug"}, {"name": "in-progress"}],
+}
+if sys.argv[2] == "null":
+    issue["number"] = None
+elif sys.argv[2] == "wrong-type":
+    issue["number"] = {"unexpected": 42}
+else:
+    issue["number"] = None
+    del issue["number"]
+pathlib.Path(sys.argv[1]).write_text(json.dumps(issue), encoding="utf-8")
+PY
+  bad_reference_retry="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+    GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=78902 \
+    run_claim "$F_BAD_ATTRIBUTION_NUMBER" 42 --routine fix --apply --approve)"; bad_reference_code=$?
+  assert_eq "0" "$bad_reference_code" \
+    "claim: a $bad_number issue number only skips optional retry attribution"
+  assert_contains "$bad_reference_retry" "attribution skipped (issue reference could not be verified:" \
+    "claim: a $bad_number issue number reports the optional attribution skip"
+  assert_not_contains "$bad_reference_retry" "native status repair failed" \
+    "claim: a $bad_number issue number with mirroring off is not reported as status failure"
+  assert_not_contains "$(cat "$F_BAD_ATTRIBUTION_NUMBER/gh.log")" "comments" \
+    "claim: a $bad_number issue number makes no attribution API calls"
+  assert_not_contains "$(cat "$F_BAD_ATTRIBUTION_NUMBER/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
+    "claim: mirroring off still makes no native status API calls for a $bad_number reference"
+done
+
+F_REQUIRED_BAD_LABEL_NUMBER="$(gh_project)"
+write_config "$F_REQUIRED_BAD_LABEL_NUMBER" <<'EOF'
+EOF
+set_claim_status_mirror "$F_REQUIRED_BAD_LABEL_NUMBER" false
+write_labels "$F_REQUIRED_BAD_LABEL_NUMBER" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cat > "$F_REQUIRED_BAD_LABEL_NUMBER/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Unclaimed malformed reference","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"assignees":[],"body":""}]
+EOF
+printf '{"number":null,"title":"Unclaimed malformed reference","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_REQUIRED_BAD_LABEL_NUMBER/ghdata/issue-42.json"
+required_label_number="$(run_claim "$F_REQUIRED_BAD_LABEL_NUMBER" 42 --routine fix --apply --approve)"; required_label_code=$?
+assert_eq "1" "$required_label_code" "claim: a malformed issue number still fails a required label write"
+assert_contains "$required_label_number" "not an issue or pull request number" \
+  "claim: required label validation still rejects a malformed issue number"
+assert_not_contains "$(cat "$F_REQUIRED_BAD_LABEL_NUMBER/gh.log")" 'POST repos/fixture-owner/fixture-repo/issues/42/labels' \
+  "claim: invalid issue number reaches no label write"
+
+F_REQUIRED_BAD_STATUS_NUMBER="$(gh_project)"
+write_config "$F_REQUIRED_BAD_STATUS_NUMBER" <<'EOF'
+EOF
+set_claim_status_mirror "$F_REQUIRED_BAD_STATUS_NUMBER" true
+write_labels "$F_REQUIRED_BAD_STATUS_NUMBER" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cat > "$F_REQUIRED_BAD_STATUS_NUMBER/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Claimed malformed reference","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"},{"name":"in-progress"}],"assignees":[],"body":""}]
+EOF
+printf '{"number":null,"title":"Claimed malformed reference","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+  > "$F_REQUIRED_BAD_STATUS_NUMBER/ghdata/issue-42.json"
+required_status_number="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=78903 \
+  run_claim "$F_REQUIRED_BAD_STATUS_NUMBER" 42 --routine fix --apply --approve)"; required_status_code=$?
+assert_eq "1" "$required_status_code" "claim: a malformed issue number still fails required native status repair"
+assert_contains "$required_status_number" "native status repair failed" \
+  "claim: required status validation remains a failure rather than an optional skip"
+assert_contains "$required_status_number" "attribution skipped (issue reference could not be verified:" \
+  "claim: invalid status reference still reports optional attribution skip independently"
+assert_not_contains "$(cat "$F_REQUIRED_BAD_STATUS_NUMBER/gh.log")" '"status": "In progress"' \
+  "claim: invalid issue number reaches no native status write"
+assert_not_contains "$(cat "$F_REQUIRED_BAD_STATUS_NUMBER/gh.log")" "comments" \
+  "claim: invalid issue number reaches no attribution write"
+
 F_UNSUPPORTED="$(gh_project)"
 write_config "$F_UNSUPPORTED" <<'EOF'
 EOF
