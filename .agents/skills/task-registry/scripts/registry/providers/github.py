@@ -353,13 +353,9 @@ class GitHubProvider(TrackerProvider):
         if state != "open":
             return "native status skipped (issue is not open)", state == "closed"
 
-        status_value = current.get("status")
-        if status_value is None:
-            status = ""
-        elif isinstance(status_value, dict) and isinstance(status_value.get("name"), str):
-            status = status_value["name"].strip()
-        else:
-            raise ProviderError("github: malformed native issue status response")
+        status = _native_status_name(
+            current, "github: malformed native issue status response"
+        )
         if status.casefold() == "in progress":
             result = "status already In progress"
         elif not status or status.casefold() in {"backlog", "todo"}:
@@ -373,13 +369,9 @@ class GitHubProvider(TrackerProvider):
             )
             if not isinstance(response, dict):
                 raise ProviderError("github: malformed native status update response")
-            confirmed_value = response.get("status")
-            if confirmed_value is None:
-                confirmed = ""
-            elif isinstance(confirmed_value, dict) and isinstance(confirmed_value.get("name"), str):
-                confirmed = confirmed_value["name"].strip()
-            else:
-                raise ProviderError("github: malformed native status update response")
+            confirmed = _native_status_name(
+                response, "github: malformed native status update response"
+            )
             if not confirmed:
                 result = "status skipped (GitHub issue statuses unavailable for this repository)"
             elif confirmed.casefold() == "in progress":
@@ -789,6 +781,19 @@ class GitHubProvider(TrackerProvider):
                 f"github: could not parse gh JSON output — {exc}; got: "
                 f"{self.redact(output.strip()[:200])}"
             ) from exc
+
+
+def _native_status_name(issue: Dict, error: str) -> str:
+    """Decode an optional native status, rejecting malformed present values."""
+    status = issue.get("status")
+    if status is None:
+        return ""
+    if not isinstance(status, dict):
+        raise ProviderError(error)
+    name = status.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ProviderError(error)
+    return name.strip()
 
 
 def closing_references_in(body: str) -> List[Tuple[str, str]]:

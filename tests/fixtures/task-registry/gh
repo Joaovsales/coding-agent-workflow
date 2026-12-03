@@ -45,6 +45,8 @@
 #   GH_MOCK_FAIL_STATUS fail only native issue status writes
 #   GH_MOCK_FAIL_STATUS_READ fail only native issue status reads
 #   GH_MOCK_CLOSE_ON_STATUS_READ return the issue closed only for a native status read
+#   GH_MOCK_BLANK_STATUS_NAME return a present native status with a blank name
+#   GH_MOCK_BLANK_STATUS_NAME_WRITE return a PATCH response with a blank status name
 #   GH_MOCK_STATUS_UNAVAILABLE  successful status PATCH is ignored and returns status:null
 #   GH_MOCK_FAIL_COMMENT_READS fail only issue-comment history reads
 #   GH_MOCK_COMMENT_RESPONSE return a malformed comment page/entry shape
@@ -238,6 +240,10 @@ def null_status_name(issue):
     return {**issue, "status": {"name": None}}
 
 
+def blank_status_name(issue):
+    return {**issue, "status": {"name": "  "}}
+
+
 if path == "user":
     if method != "GET":
         fail(404, "Not Found")
@@ -275,6 +281,8 @@ if method == "GET":
                 single = {**single, "state": "closed"}
             if status_read and os.environ.get("GH_MOCK_NULL_STATUS_NAME"):
                 single = null_status_name(single)
+            if status_read and os.environ.get("GH_MOCK_BLANK_STATUS_NAME"):
+                single = blank_status_name(single)
             single.setdefault("html_url", issue_url(number))
             answer(single)
         # One issue is visible through both reads upstream, so a fixture that
@@ -285,6 +293,8 @@ if method == "GET":
                     entry = {**entry, "state": "closed"}
                 if status_read and os.environ.get("GH_MOCK_NULL_STATUS_NAME"):
                     entry = null_status_name(entry)
+                if status_read and os.environ.get("GH_MOCK_BLANK_STATUS_NAME"):
+                    entry = blank_status_name(entry)
                 answer(entry)
         fail(404, "Not Found")
     found = re.fullmatch(r"issues/(\d+)/timeline", route)
@@ -377,6 +387,8 @@ if method in ("POST", "PATCH"):
         issue.setdefault("state", "open")
         if "status" in payload and os.environ.get("GH_MOCK_NULL_STATUS_NAME_WRITE"):
             issue = null_status_name(issue)
+        if "status" in payload and os.environ.get("GH_MOCK_BLANK_STATUS_NAME_WRITE"):
+            issue = blank_status_name(issue)
         answer(issue)
     found = re.fullmatch(r"issues/(\d+)/labels", route)
     if found and method == "POST":

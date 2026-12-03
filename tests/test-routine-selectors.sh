@@ -22,6 +22,10 @@
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
+# The suite sets Actions context explicitly in attribution cases. Do not let a
+# parent Actions runner turn unrelated retry cases into live attribution cases.
+unset GITHUB_ACTIONS GITHUB_REPOSITORY GITHUB_SERVER_URL GITHUB_RUN_ID GH_HOST
+
 py_module .agents/skills/task-registry/scripts SCRIPTS
 CLI="$SCRIPTS/task-registry.py"
 PY="$TEST_PYTHON"
@@ -745,6 +749,27 @@ assert_file_contains "$F_DONE_STATUS/gh.log" 'issues/42/labels --input - {"label
 assert_not_contains "$(cat "$F_DONE_STATUS/gh.log")" '"status": "In progress"' \
   "claim: native Done status is never reset to In progress"
 
+for queue_status in Backlog Todo; do
+  F_QUEUE_STATUS="$(gh_project)"
+  write_config "$F_QUEUE_STATUS" <<'EOF'
+EOF
+  set_claim_status_mirror "$F_QUEUE_STATUS" true
+  write_labels "$F_QUEUE_STATUS" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+  cat > "$F_QUEUE_STATUS/ghdata/issues.json" <<EOF
+[{"number":42,"title":"$queue_status status","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
+EOF
+  printf '{"number":42,"title":"%s status","state":"open","body":"","status":{"id":2,"name":"%s","category":"queued"},"labels":[{"name":"bug"}]}' \
+    "$queue_status" "$queue_status" > "$F_QUEUE_STATUS/ghdata/issue-42.json"
+  queue_claim="$(run_claim "$F_QUEUE_STATUS" 42 --routine fix --apply --approve)"; queue_code=$?
+  assert_eq "0" "$queue_code" "claim: an open issue in $queue_status can be claimed"
+  assert_contains "$queue_claim" "status set to In progress" \
+    "claim: native $queue_status status advances to In progress"
+  assert_file_contains "$F_QUEUE_STATUS/gh.log" 'repos/fixture-owner/fixture-repo/issues/42' \
+    "claim: native $queue_status status transition targets the issue"
+  assert_file_contains "$F_QUEUE_STATUS/gh.log" '"status": "In progress"' \
+    "claim: native $queue_status status transition sends the documented PATCH"
+done
+
 F_UNAPPROVED="$(gh_project)"
 write_config "$F_UNAPPROVED" <<'EOF'
 EOF
@@ -895,6 +920,24 @@ assert_contains "$bad_status_read" "label write succeeded" "claim: malformed sta
 assert_contains "$bad_status_read" "comment added" "claim: malformed status read does not block eligible attribution"
 assert_contains "$bad_status_read" "malformed native issue status response" "claim: malformed status name is handled without an uncaught exception"
 
+F_BLANK_STATUS_READ="$(gh_project)"
+write_config "$F_BLANK_STATUS_READ" <<'EOF'
+EOF
+set_claim_status_mirror "$F_BLANK_STATUS_READ" true
+write_labels "$F_BLANK_STATUS_READ" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_BLANK_STATUS_READ/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_BLANK_STATUS_READ/ghdata/issue-42.json"
+blank_status_read="$(GH_MOCK_BLANK_STATUS_NAME=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12357 run_claim "$F_BLANK_STATUS_READ" 42 --routine fix --apply --approve)"; blank_status_read_code=$?
+assert_eq "1" "$blank_status_read_code" "claim: a present status with a blank name is a failed status GET"
+assert_contains "$blank_status_read" "label write succeeded" \
+  "claim: a blank status name preserves the successful label report"
+assert_contains "$blank_status_read" "malformed native issue status response" \
+  "claim: a blank status name is malformed rather than treated as absent"
+assert_not_contains "$(cat "$F_BLANK_STATUS_READ/gh.log")" '"status": "In progress"' \
+  "claim: a blank GET status name never authorizes a native status PATCH"
+
 F_MALFORMED_STATUS_WRITE="$(gh_project)"
 write_config "$F_MALFORMED_STATUS_WRITE" <<'EOF'
 EOF
@@ -909,6 +952,22 @@ assert_eq "1" "$bad_status_write_code" "claim: a malformed native status write r
 assert_contains "$bad_status_write" "label write succeeded" "claim: malformed status write preserves the successful label report"
 assert_contains "$bad_status_write" "comment added" "claim: malformed status write does not block eligible attribution"
 assert_contains "$bad_status_write" "malformed native status update response" "claim: malformed update response is handled without an uncaught exception"
+
+F_BLANK_STATUS_WRITE="$(gh_project)"
+write_config "$F_BLANK_STATUS_WRITE" <<'EOF'
+EOF
+set_claim_status_mirror "$F_BLANK_STATUS_WRITE" true
+write_labels "$F_BLANK_STATUS_WRITE" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_BLANK_STATUS_WRITE/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_BLANK_STATUS_WRITE/ghdata/issue-42.json"
+blank_status_write="$(GH_MOCK_BLANK_STATUS_NAME_WRITE=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12358 run_claim "$F_BLANK_STATUS_WRITE" 42 --routine fix --apply --approve)"; blank_status_write_code=$?
+assert_eq "1" "$blank_status_write_code" "claim: a present blank PATCH status name is a partial failure"
+assert_contains "$blank_status_write" "label write succeeded" \
+  "claim: a blank PATCH status name preserves the successful label report"
+assert_contains "$blank_status_write" "malformed native status update response" \
+  "claim: a blank PATCH status name is malformed rather than an unsupported-preview response"
 
 F_MALFORMED_AUTHOR="$(gh_project)"
 write_config "$F_MALFORMED_AUTHOR" <<'EOF'
@@ -1245,7 +1304,11 @@ write_labels "$F_PRIVATE" bug enhancement design-decision simplify tech-debt doc
 cp "$F_URL/ghdata/issues.json" "$F_PRIVATE/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_PRIVATE/ghdata/issue-42.json"
-private_context="$(ORCA_SESSION_ID=orca_session_id:private GITHUB_REPOSITORY=fixture-owner/fixture-repo run_claim "$F_PRIVATE" 42 --routine fix --apply --approve)"; private_code=$?
+private_context="$(
+  unset GH_HOST GITHUB_RUN_ATTEMPT GITHUB_WORKFLOW ACTIONS_ID_TOKEN_REQUEST_URL
+  ORCA_SESSION_ID=orca_session_id:private GITHUB_ACTIONS=false GITHUB_SERVER_URL= GITHUB_RUN_ID= \
+    GITHUB_REPOSITORY=fixture-owner/fixture-repo run_claim "$F_PRIVATE" 42 --routine fix --apply --approve
+)"; private_code=$?
 assert_eq "0" "$private_code" "claim: a private Orca session alone does not break the claim"
 assert_file_contains "$F_PRIVATE/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
   "claim: absent mirror setting still writes the configured claim label"
