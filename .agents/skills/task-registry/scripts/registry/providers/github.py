@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import unicodedata
 import urllib.parse
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -421,10 +420,12 @@ class GitHubProvider(TrackerProvider):
             return "attribution skipped (comment body could not be verified)"
         run_id = run.path.rsplit("/", 1)[-1]
         marker = f"<!-- task-registry:claim run={run_id} -->"
-        expected_body = f"{marker}\nClaimed via GitHub Actions: {run_url}"
+        run_url_line = f"Claimed via GitHub Actions: {run_url}"
+        expected_body = f"{marker}\n{run_url_line}"
         matching_comments = [
             entry for entry in comments
-            if marker in entry["body"] and _contains_exact_url(entry["body"], run_url)
+            if marker in entry["body"].splitlines()
+            and run_url_line in entry["body"].splitlines()
         ]
         try:
             identity = self._json(["gh", "api", "--hostname", hostname, "user"])
@@ -802,42 +803,6 @@ def _native_status_name(issue: Dict, error: str) -> str:
     if not isinstance(name, str) or not name.strip():
         raise ProviderError(error)
     return name.strip()
-
-
-def _contains_exact_url(body: str, url: str) -> bool:
-    """Find a bare exact URI or an exact inline Markdown link destination."""
-    uri_characters = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                      "0123456789-._~:/?#[]@!$&'()*+,;=%")
-
-    def is_url_character(char: str) -> bool:
-        category = unicodedata.category(char)
-        return char in uri_characters or category[0] in "LMN" or category == "Pc"
-
-    markdown_link = re.compile(
-        r'''\[(?P<label>[^\]\n]*)\]\(\s*'''
-        r'''(?P<destination><[^<>\s]+>|[^()\s<>]+)'''
-        r'''(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)'''
-    )
-    links = list(markdown_link.finditer(body))
-    for link in links:
-        destination = link.group("destination")
-        if destination.startswith("<") and destination.endswith(">"):
-            destination = destination[1:-1]
-        if destination == url:
-            return True
-
-    for match in re.finditer(re.escape(url), body):
-        in_markdown = any(
-            link.start() <= match.start() and match.end() <= link.end()
-            for link in links
-        )
-        if in_markdown:
-            continue
-        before, after = body[:match.start()], body[match.end():]
-        if ((not before or not is_url_character(before[-1]))
-                and (not after or not is_url_character(after[0]))):
-            return True
-    return False
 
 
 def closing_references_in(body: str) -> List[Tuple[str, str]]:

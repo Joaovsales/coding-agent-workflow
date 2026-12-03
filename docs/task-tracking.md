@@ -63,8 +63,11 @@ or mismatched Actions context is skipped silently; once the context is valid,
 unavailable or incomplete comment history and unverified authenticated
 identity skip attribution with a warning. Attribution is sent explicitly to the
 verified provider host from the loaded issue URL. Serial retries deduplicate by
-run and author, but concurrent invocations can both read before either posts
-and create duplicate comments. A fresh status read that finds
+run and author only while the exact marker line and generated standalone run
+URL line remain intact; added notes elsewhere are allowed. Reformatting or
+replacing a managed line with Markdown is outside the retry guarantee.
+Concurrent invocations can both read before either posts and create duplicate
+comments. A fresh status read that finds
 the issue closed suppresses attribution; a status API error does not. Local
 providers and dry runs do not write to GitHub.
 
