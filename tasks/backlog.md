@@ -57,3 +57,7 @@ mechanically fixable. One line each; promote to a real task when picked up.
   not the other. Decision 8 of `specs/github-rest-in-sandboxes.md` places the PR helper in
   the wrap-up skill, so this may be the accepted price of skill independence (Phase 4
   NITPICK, advisory, owner human): decide, and record the trade-off beside Decision 8.
+
+## From github-claim-status — review follow-up
+
+- [ ] GitHub Actions' default installation `GITHUB_TOKEN` may be rejected by authenticated-user `GET /user`; task-registry correctly skips optional claim attribution when the caller identity cannot be verified, while preserving the claim. Assess whether Actions provides a trustworthy identity source that can replace this lookup without weakening author-scoped comment dedupe; retain skip behavior when identity is unverifiable.

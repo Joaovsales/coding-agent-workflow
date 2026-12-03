@@ -740,17 +740,23 @@ write_labels "$F_PARTIAL" bug enhancement design-decision simplify tech-debt doc
 cp "$F_CLAIM/ghdata/issues.json" "$F_PARTIAL/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_PARTIAL/ghdata/issue-42.json"
-partial="$(GH_MOCK_FAIL_STATUS=1 run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; partial_code=$?
+partial="$(GH_MOCK_FAIL_STATUS=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; partial_code=$?
 assert_eq "1" "$partial_code" "claim: a failed native status write is a partial failure"
 assert_contains "$partial" "label write succeeded" "claim: partial failure reports the successful label write"
+assert_contains "$partial" "comment added" "claim: status failure does not block eligible Actions attribution"
 assert_file_contains "$F_PARTIAL/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
   "claim: status failure does not hide the successful configured label write"
+assert_file_contains "$F_PARTIAL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: eligible Actions attribution is posted after status failure"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
   > "$F_PARTIAL/ghdata/issue-42.json"
-retried="$(run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; retry_code=$?
+retried="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; retry_code=$?
 assert_eq "0" "$retry_code" "claim: retry repairs status after the partial failure"
 assert_contains "$retried" "already carries in-progress" "claim: retry does not rewrite the claim label"
 assert_contains "$retried" "status set to In progress" "claim: retry repairs missing native status"
+assert_contains "$retried" "run comment already present" "claim: repair retry deduplicates attribution posted after status failure"
+assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_PARTIAL/ghdata/comments-42.json")" \
+  "claim: attribution remains singular after status repair"
 
 # Only a validated Actions context produces a shareable comment; the marker makes
 # a repeated claim idempotent at the comment boundary too.

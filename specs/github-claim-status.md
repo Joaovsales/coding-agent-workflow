@@ -33,6 +33,7 @@ The existing claim result always reports the configured label write. Native stat
 
 - An issue already in `In review`, `Done`, or another status beyond `Backlog`/`Todo` keeps that status.
 - A successful label write followed by status failure is reported as partial success; retry can set status without duplicating the label.
+- A status failure does not suppress independently eligible run attribution; repairing status on retry does not duplicate its comment.
 - A status update ignored by a repository outside the preview is a non-fatal unsupported-status skip; an HTTP error remains a partial failure repairable by retry.
 - A closed issue is refused before a fresh label write and is skipped before any status or attribution write.
 - An absent or false `mirror_claim_status` setting skips all status-mirror reads and writes while leaving claim labels and optional attribution unchanged.
@@ -57,6 +58,7 @@ The existing claim result always reports the configured label write. Native stat
 | ID | Risk | Likelihood | Impact | Mitigation | Slice |
 |---|---|---|---|---|---|
 | R1 | A concurrent close or later-status change lands after the fresh GET but before `PATCH`. | L | M | Skip already-closed/non-queue states and document that GitHub REST does not support conditional PATCH; return this limit for critic judgment. | 1 |
+| R2 | An Actions `GITHUB_TOKEN` may not be authorized for `GET /user`, preventing verification of the authenticated comment author. | M | L | Skip optional attribution with a warning while allowing the claim; track a follow-up to assess a trustworthy Actions identity path. | 1 |
 
 ## Acceptance Criteria
 
@@ -66,7 +68,7 @@ The existing claim result always reports the configured label write. Native stat
 - AC4: A valid matching Actions run URL creates one concise comment and retries do not duplicate it; private or malformed runtime values create no comment.
 - AC5: Dry runs and local-provider claims perform no GitHub writes, and existing eligibility and approval gates remain intact.
 - AC6: Focused fake-CLI regression evidence exercises the actual CLI without mutating a real issue.
-- AC7: Unsupported status responses are non-fatal, preserve a successful claim, and do not block optional attribution.
+- AC7: Unsupported status responses are non-fatal; status request failures preserve the successful label, report partial failure, and do not block eligible attribution or retry repair.
 - AC8: Closed issues and retries owned by another routine trigger no status or attribution writes; an unapproved already-claimed retry remains a successful no-op.
 - AC9: Comment dedupe is run-scoped and authenticated-author-scoped; truncated history and foreign HTTPS origins skip attribution without failing the claim.
 - AC10: Missing and explicit false settings cause no native status-mirror API reads or writes; run attribution remains separately available; explicit true retains guarded mirroring behavior.

@@ -1384,3 +1384,10 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Verified Python compilation, `bash tests/test-routine-selectors.sh` (303 passed), and `git diff --check`; no real issue was mutated.
 - Remaining for reviewer judgment: a close or later-status change can race between the fresh GET and PATCH because GitHub documents no conditional PATCH support.
 - Pending: revised-head reviewer clearance before quality receipt, classification, full suite, E2E evidence or PR.
+
+### [2026-12-03] — GitHub claim status attribution after status failure
+
+- Isolated status synchronization errors so they remain partial failures after a durable claim label, while eligible Actions attribution still runs independently.
+- Fake-GitHub CLI proves the run comment is posted on the failed status attempt and is deduplicated after status repair; `bash tests/test-routine-selectors.sh` passed 307 assertions and Python compilation passed.
+- Follow-up recorded: Actions' default installation `GITHUB_TOKEN` may not authorize `GET /user`; attribution remains safely skipped when authenticated authorship cannot be verified.
+- Pending: focused review clearance; PR remains unopened.
