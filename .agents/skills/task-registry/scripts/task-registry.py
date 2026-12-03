@@ -661,7 +661,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
         ), 1
 
     if already_claimed:
-        if task.is_terminal:
+        if _claim_issue_is_closed(registry, task):
             return f"claim: {task_ref} already carries {config.claim_label}; closed issue left unchanged", 0
         run_url = _claim_run_url(registry) if registry.provider.name == "github" else None
         needs_followup = config.mirror_claim_status or bool(run_url)

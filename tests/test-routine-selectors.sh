@@ -87,6 +87,45 @@ path.write_text(text[:match.start(2)] + ini + text[match.end(2):], encoding="utf
 PY
 }
 
+set_claim_label() {
+  local d="$1" value="$2"
+  "$PY" - "$d/docs/task-tracking.md" "$value" <<'PY'
+import pathlib, re, sys
+
+path = pathlib.Path(sys.argv[1])
+value = sys.argv[2]
+text = path.read_text(encoding="utf-8")
+match = re.search(r"(```ini\n)(.*?)(```)", text, re.DOTALL)
+if not match:
+    raise SystemExit("fixture config has no fenced INI block")
+ini = match.group(2)
+if re.search(r"(?m)^\[routines\]\s*$", ini):
+    if re.search(r"(?m)^claim_label\s*=.*$", ini):
+        ini = re.sub(r"(?m)^claim_label\s*=.*$", "claim_label = " + value, ini)
+    else:
+        ini = re.sub(r"(?m)^\[routines\]\s*$", "[routines]\nclaim_label = " + value, ini)
+else:
+    ini += "\n[routines]\nclaim_label = " + value + "\n"
+path.write_text(text[:match.start(2)] + ini + text[match.end(2):], encoding="utf-8")
+PY
+}
+
+set_done_status_label_mapping() {
+  local d="$1"
+  "$PY" - "$d/docs/task-tracking.md" <<'PY'
+import pathlib, re, sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+match = re.search(r"(```ini\n)(.*?)(```)", text, re.DOTALL)
+if not match:
+    raise SystemExit("fixture config has no fenced INI block")
+ini = match.group(2)
+ini += "\n[status]\ndone = label:finished-locally\n"
+path.write_text(text[:match.start(2)] + ini + text[match.end(2):], encoding="utf-8")
+PY
+}
+
 run_selectors() {
   local d="$1"; shift
   ( cd "$d" && PATH="$d/bin:$PATH" GH_MOCK_DIR="$d/ghdata" GH_MOCK_LOG="$d/gh.log" \
@@ -834,17 +873,7 @@ assert_not_contains "$(cat "$F_CLOSED/gh.log")" "--method" \
 F_OPEN_MAPPED_DONE="$(gh_project)"
 write_config "$F_OPEN_MAPPED_DONE" <<'EOF'
 EOF
-"$PY" - "$F_OPEN_MAPPED_DONE/docs/task-tracking.md" <<'PY'
-import pathlib, sys
-
-path = pathlib.Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-index = text.rfind("```")
-if index < 0:
-    raise SystemExit("fixture config has no closing INI fence")
-text = text[:index] + "[status]\ndone = label:finished-locally\n\n" + text[index:]
-path.write_text(text, encoding="utf-8")
-PY
+set_done_status_label_mapping "$F_OPEN_MAPPED_DONE"
 set_claim_status_mirror "$F_OPEN_MAPPED_DONE" false
 write_labels "$F_OPEN_MAPPED_DONE" bug design-decision enhancement documentation simplify tech-debt now next in-progress finished-locally
 cat > "$F_OPEN_MAPPED_DONE/ghdata/issues.json" <<'EOF'
@@ -868,6 +897,58 @@ assert_file_contains "$F_OPEN_MAPPED_DONE/gh.log" \
 assert_not_contains "$(cat "$F_OPEN_MAPPED_DONE/gh.log")" \
   'X-GitHub-Api-Version: 2026-03-10' \
   "claim: explicit mirror off makes no native status API read for an open mapped-done issue"
+
+F_OPEN_MAPPED_DONE_RETRY="$(gh_project)"
+write_config "$F_OPEN_MAPPED_DONE_RETRY" <<'EOF'
+EOF
+set_done_status_label_mapping "$F_OPEN_MAPPED_DONE_RETRY"
+set_claim_status_mirror "$F_OPEN_MAPPED_DONE_RETRY" true
+write_labels "$F_OPEN_MAPPED_DONE_RETRY" bug design-decision enhancement documentation simplify tech-debt now next in-progress finished-locally
+cat > "$F_OPEN_MAPPED_DONE_RETRY/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Open mapped-done claimed issue","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"},{"name":"finished-locally"},{"name":"in-progress"}],"body":""}]
+EOF
+printf '{"number":42,"title":"Open mapped-done claimed issue","state":"open","body":"","status":{"id":2,"name":"Todo","category":"queued"},"labels":[{"name":"bug"},{"name":"finished-locally"},{"name":"in-progress"}]}' \
+  > "$F_OPEN_MAPPED_DONE_RETRY/ghdata/issue-42.json"
+mapped_done_retry="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12361 \
+  run_claim "$F_OPEN_MAPPED_DONE_RETRY" 42 --routine fix --apply --approve)"; mapped_done_retry_code=$?
+assert_eq "0" "$mapped_done_retry_code" \
+  "claim: an already-claimed open GitHub issue mapped to done can be repaired"
+assert_contains "$mapped_done_retry" "status set to In progress" \
+  "claim: mapped-done retry repairs the native Todo status"
+assert_contains "$mapped_done_retry" "comment added" \
+  "claim: mapped-done retry still attempts eligible Actions attribution"
+assert_file_contains "$F_OPEN_MAPPED_DONE_RETRY/gh.log" \
+  'api --method PATCH repos/fixture-owner/fixture-repo/issues/42' \
+  "claim: mapped-done retry sends native status repair to the issue"
+assert_file_contains "$F_OPEN_MAPPED_DONE_RETRY/gh.log" \
+  'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: mapped-done retry posts eligible run attribution"
+assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' \
+  "$F_OPEN_MAPPED_DONE_RETRY/ghdata/comments-42.json")" \
+  "claim: mapped-done retry writes one Actions attribution comment"
+
+# Fresh claims must use the repository's configured claim label, not the
+# shipped default merely because that is the standard fixture value.
+F_CUSTOM_CLAIM_LABEL="$(gh_project)"
+write_config "$F_CUSTOM_CLAIM_LABEL" <<'EOF'
+EOF
+set_claim_label "$F_CUSTOM_CLAIM_LABEL" em-curso
+set_claim_status_mirror "$F_CUSTOM_CLAIM_LABEL" false
+write_labels "$F_CUSTOM_CLAIM_LABEL" bug design-decision enhancement documentation simplify tech-debt now next in-progress em-curso
+cat > "$F_CUSTOM_CLAIM_LABEL/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Custom claim label","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
+EOF
+custom_claim="$(run_claim "$F_CUSTOM_CLAIM_LABEL" 42 --routine fix --apply --approve)"; custom_claim_code=$?
+assert_eq "0" "$custom_claim_code" "claim: fresh claim accepts a configured custom claim label"
+assert_contains "$custom_claim" "wrote em-curso to 42" \
+  "claim: fresh claim reports the configured custom label"
+assert_file_contains "$F_CUSTOM_CLAIM_LABEL/gh.log" \
+  'issues/42/labels --input - {"labels": ["em-curso"]}' \
+  "claim: fresh GitHub claim writes the configured custom label"
+assert_not_contains "$(cat "$F_CUSTOM_CLAIM_LABEL/gh.log")" \
+  'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: fresh custom-label claim does not substitute the in-progress default"
 
 for mirror_status in true false; do
   F_CLOSED_RETRY="$(gh_project)"
