@@ -3396,7 +3396,7 @@ Step ledger (routine `simplify`):
 ### Slice 1/1 — GitHub claim write
 - [x] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
 
-> Handover: opt-in revision adds `[routines] mirror_claim_status` (absent/off skips status API calls); labels and optional attribution remain independent. Explicit on retains unsupported/null handling, closed-state and ownership guards, approved retry repair, and authenticated run-scoped attribution. Fake CLI passed 303 assertions; Python compilation and diff check passed. The GET-to-PATCH status race remains because GitHub documents no conditional unsafe-method requests; pending coordinator re-review and clearance.
+> Handover: opt-in revision adds `[routines] mirror_claim_status` (absent/off skips status API calls); labels and optional attribution remain independent. Explicit on retains unsupported/null handling, closed-state and ownership guards, approved retry repair, canonical GitHub.com/ASCII run validation, and authenticated run-scoped attribution. Fake CLI passed 323 assertions; Python compilation, shell syntax, and diff check passed. The GET-to-PATCH status race, comment-post race across concurrent same-run calls, and Actions `GITHUB_TOKEN` `/user` limitation are documented; no real issue was mutated. Pending nonce-bound review of `73e7bd6`.
 
 ## Session Summary — [2026-12-03] [99bd798..608efe7]
 - Completed: GitHub claim status synchronization, retry/partial-failure handling and Actions run comments; focused fake-CLI regression (269 assertions).
@@ -3412,3 +3412,8 @@ Step ledger (routine `simplify`):
 - Completed: repository opt-in switch, separate optional attribution, docs/spec updates and fake-CLI proof (303 assertions); Python compilation and diff check passed.
 - Pending: coordinator review clearance before quality receipt, classification, full suite, E2E evidence and PR.
 - Carry-forward: no conditional PATCH guard exists; the fresh GET narrows but cannot eliminate the concurrent state-change race.
+
+## Session Summary — [2026-12-03] [1ba6a9c..73e7bd6]
+- Completed: fixed receipt review findings on canonical run URLs, ASCII IDs, closed-state attribution, failed status-GET coverage and run-scoped dedupe coverage; documented the concurrent comment race.
+- Pending: nonce-bound receipt review, full suite, PR classification, push, PR checks and review resolution.
+- Carry-forward: native GitHub behavior is covered through the real CLI and fake `gh`; genuine issue mutation is forbidden for tests.

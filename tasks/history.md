@@ -1391,3 +1391,12 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Fake-GitHub CLI proves the run comment is posted on the failed status attempt and is deduplicated after status repair; `bash tests/test-routine-selectors.sh` passed 307 assertions and Python compilation passed.
 - Follow-up recorded: Actions' default installation `GITHUB_TOKEN` may not authorize `GET /user`; attribution remains safely skipped when authenticated authorship cannot be verified.
 - Pending: focused review clearance; PR remains unopened.
+
+### [2026-12-03] — GitHub claim status receipt corrections
+
+- Fixed the nonce-bound receipt findings: the spec summary now states opt-in behavior; Actions attribution requires the exact canonical GitHub.com URL and ASCII decimal run ID; a fresh closed-status read stops attribution while status API errors remain independent.
+- Added fake-CLI cases for failed status GET attribution, close-after-initial-read suppression, malformed URLs/IDs, and same-author attribution on a different run. Documented the residual same-run concurrent comment race without adding locking or external state.
+- Verification: Python compilation, `bash -n tests/test-routine-selectors.sh`, `bash tests/test-routine-selectors.sh` (323 passed), slice validation/readiness, and `git diff --check`; no genuine issue was mutated.
+- Learning: [Independent best-effort effects need independent error boundaries](solutions/patterns/independent-best-effort-effects-need-independent-error-boundaries.md).
+- Finding disposition: 1–3 and 5–6 fixed; 4 documented as a residual concurrency limit. No SHOULD-FIX is left unresolved in this revision.
+- Pending: nonce-bound receipt review of `73e7bd6`, then receipt, full suite and PR wrap-up.

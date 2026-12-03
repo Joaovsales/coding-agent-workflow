@@ -2053,3 +2053,29 @@ Result: PASS. Preview and apply both exit 1 with the same recovery guidance. The
 ### Task creation
 Journey: Preview and apply a task with a supplied summary for both an empty slot and a prewritten unlinked row.
 Result: PASS. Each request creates one mocked GitHub issue and records its assigned link and supplied summary.
+
+## CLI Walkthrough — GitHub claim status mirror — 2026-12-03 1ba6a9c
+
+Spec: `specs/github-claim-status.md` (AC1–AC10)
+Commit: `1ba6a9cb9fbc4334ad4c978e891d1f28fbce7fb1`
+Driver: actual `task-registry claim` CLI against the isolated fake `gh` provider; no genuine GitHub issue was mutated. This feature has a non-browser CLI surface; no project-local `verify-*` skill exists.
+
+Journey: in a disposable repository fixture, claim an open issue with status mirroring absent/off and confirm the configured claim label still writes without native status API calls; opt in and confirm an eligible issue status is set while `In review` is preserved. Exercise an opted-in status request failure under a validated Actions run context, observe the partial failure and successful label plus run comment, then repair status on retry and confirm the same run comment remains singular.
+
+Negative paths: closed issue, wrong-routine owner, unapproved repair, unsupported/null status, mismatched/foreign run URLs, truncated comment history and unverified authenticated user are exercised by the same real CLI fixture suite.
+
+Evidence command: `bash tests/test-routine-selectors.sh` — 307 passed, 0 failed, 0 xfail, 0 skipped. Full output: `/tmp/claim-status-cli-1ba6a9c.log`.
+Result: PASS for the CLI and isolated provider contract; this does not represent a write to or walkthrough of a genuine GitHub issue.
+
+## CLI Walkthrough — GitHub claim status receipt corrections — 2026-12-03 73e7bd6
+
+Spec: `specs/github-claim-status.md` (AC1–AC10)
+Commit: `73e7bd66c8c48095aa8762077622f8dfb928a68a`
+Driver: actual `task-registry claim` CLI against the isolated fake `gh` provider; no genuine GitHub issue was mutated. The existing `verify-task-registry` skill classifies this as a non-browser CLI surface and limits its local-provider recipe from proving GitHub authorization or concurrency.
+
+Journey: check default/off claims write only the configured label, then opt in and exercise native status outcomes. Under a matching Actions context, inject a failed status GET and a failed status PATCH separately; both retain the label and still attempt the eligible run comment. Repair the failed PATCH and retry to verify the comment is not duplicated. Send another run ID as the same authenticated user and verify that it gets its own comment. Simulate an issue becoming closed only at the fresh status read and verify no comment-history or comment-write request follows.
+
+Negative inputs: a tab embedded in `GITHUB_SERVER_URL`, Unicode decimal run IDs, foreign HTTPS origins, unverified user identity, and truncated comment history produce no unsafe attribution. The suite also covers unsupported/null status and preserving an issue already in review.
+
+Evidence command: `bash tests/test-routine-selectors.sh` — 323 passed, 0 failed, 0 xfail, 0 skipped. Full output: `/tmp/claim-status-73e7bd6-focused.log`.
+Result: PASS for the actual CLI and isolated provider contract. Live GitHub authorization and concurrent API behavior remain BLOCKED: no isolated authorized test facility was provided, and genuine issue mutation is forbidden.
