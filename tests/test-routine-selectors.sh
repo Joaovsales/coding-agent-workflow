@@ -1007,7 +1007,7 @@ cat > "$F_URL/ghdata/issue-42.json" <<'EOF'
 EOF
 printf '[{"id":1,"body":"<!-- task-registry:claim run=12345 -->","user":{"login":"fixture-user"}}]' \
   > "$F_URL/ghdata/comments-42.json"
-commented="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
+commented="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=Fixture-Owner/Fixture-Repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
 assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
 assert_file_contains "$F_URL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: a marker-only comment from the authenticated author does not suppress attribution"
@@ -1048,6 +1048,28 @@ assert_not_contains "$(cat "$F_URL/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' 
   "claim: explicit mirror off makes no native issue-status API reads"
 assert_not_contains "$(cat "$F_URL/gh.log")" '"status": "In progress"' \
   "claim: explicit mirror off makes no native issue-status API writes"
+
+F_BAD_ISSUE_URL="$(gh_project)"
+write_config "$F_BAD_ISSUE_URL" <<'EOF'
+EOF
+set_claim_status_mirror "$F_BAD_ISSUE_URL" false
+write_labels "$F_BAD_ISSUE_URL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+printf '{"number":42,"title":"Crash","state":"open","body":"","html_url":{"unexpected":"object"},"labels":[{"name":"bug"}]}' \
+  > "$F_BAD_ISSUE_URL/ghdata/issue-42.json"
+bad_issue_url="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=78901 \
+  run_claim "$F_BAD_ISSUE_URL" 42 --routine fix --apply --approve)"; bad_issue_url_code=$?
+assert_eq "0" "$bad_issue_url_code" \
+  "claim: an issue with a non-string REST URL keeps its successful label claim"
+assert_contains "$bad_issue_url" "attribution skipped (provider host or repository could not be verified)" \
+  "claim: an issue with a non-string REST URL skips optional attribution"
+assert_not_contains "$bad_issue_url" "Traceback" \
+  "claim: an issue with a non-string REST URL does not raise an uncaught exception"
+assert_file_contains "$F_BAD_ISSUE_URL/gh.log" \
+  'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: non-string issue URL validation does not hide the successful label write"
+assert_not_contains "$(cat "$F_BAD_ISSUE_URL/gh.log")" "issues/42/comments" \
+  "claim: an issue with a non-string REST URL makes no comment API calls"
 
 F_UNSUPPORTED="$(gh_project)"
 write_config "$F_UNSUPPORTED" <<'EOF'
@@ -1209,7 +1231,7 @@ write_labels "$F_SPOOF" bug enhancement design-decision simplify tech-debt docum
 cp "$F_PARTIAL/ghdata/issues.json" "$F_SPOOF/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_SPOOF/ghdata/issue-42.json"
-printf '[{"id":1,"body":"<!-- task-registry:claim run=56789 --> spoofed","user":{"login":"someone-else"}}]' \
+printf '[{"id":1,"body":"<!-- task-registry:claim run=56789 -->\\nClaimed via GitHub Actions: https://github.com/fixture-owner/fixture-repo/actions/runs/56789","user":{"login":"someone-else"}}]' \
   > "$F_SPOOF/ghdata/comments-42.json"
 spoofed_comment="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=56789 run_claim "$F_SPOOF" 42 --routine fix --apply --approve)"; spoof_code=$?
 assert_eq "0" "$spoof_code" "claim: a foreign-authored marker does not fail the claim"

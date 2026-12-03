@@ -396,6 +396,8 @@ class GitHubProvider(TrackerProvider):
         if task.external is None:
             return "attribution skipped (issue reference unavailable)"
         number = self._number(task.external)
+        if not isinstance(task.external.url, str):
+            return "attribution skipped (provider host or repository could not be verified)"
         try:
             target = urllib.parse.urlsplit(task.external.url)
             run = urllib.parse.urlsplit(run_url)

@@ -735,7 +735,7 @@ def _claim_run_url(registry: Registry) -> Optional[str]:
         return None
     if os.environ.get("GITHUB_SERVER_URL", "") != "https://github.com":
         return None
-    return f"https://github.com/{repository}/actions/runs/{run_id}"
+    return f"https://github.com/{repository.casefold()}/actions/runs/{run_id}"
 
 
 def _producer_refusal(routine: str, command: str) -> str:
