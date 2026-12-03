@@ -78,6 +78,8 @@ shift
 method="GET"
 path=""
 body=""
+hostname=""
+hostname_explicit=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --method|-X)
@@ -91,7 +93,7 @@ while [ "$#" -gt 0 ]; do
     --header|-H)
       shift 2 ;;
     --hostname)
-      shift 2 ;;
+      hostname="${2:-}"; hostname_explicit=1; shift 2 ;;
     -f|-F|--field|--raw-field)
       echo "gh mock: $1 is refused -- payloads travel on stdin through --input -" >&2
       exit 1 ;;
@@ -110,7 +112,8 @@ if [ -z "$path" ]; then
   echo "gh mock: api needs a path" >&2
   exit 1
 fi
-GH_MOCK_BODY="$body" GH_MOCK_ARGV="$argv_line" exec python3 - "$method" "$path" "$GH_MOCK_DIR" "$GH_MOCK_LOG" <<'PY'
+GH_MOCK_BODY="$body" GH_MOCK_ARGV="$argv_line" GH_MOCK_HOSTNAME="$hostname" \
+GH_MOCK_HOSTNAME_EXPLICIT="$hostname_explicit" exec python3 - "$method" "$path" "$GH_MOCK_DIR" "$GH_MOCK_LOG" <<'PY'
 import io, json, os, re, sys
 from urllib.parse import parse_qs, urlsplit
 
@@ -141,6 +144,14 @@ with io.open(log, "a", encoding="utf-8") as handle:
 def fail(status, message):
     sys.stderr.write(f"HTTP {status}: {message} (https://api.github.com/{path})\n")
     sys.exit(1)
+
+
+required_host = os.environ.get("GH_MOCK_REQUIRE_ATTRIBUTION_HOST")
+is_attribution = path == "user" or re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+/comments", path)
+if (required_host and is_attribution
+        and (os.environ.get("GH_MOCK_HOSTNAME_EXPLICIT") != "1"
+             or os.environ.get("GH_MOCK_HOSTNAME", "").casefold() != required_host.casefold())):
+    fail(400, "Attribution request did not explicitly bind the required host")
 
 
 def load(name, default=None):
@@ -221,6 +232,10 @@ def save_pull(entry):
     save("pulls.json", pulls + [entry])
 
 
+def null_status_name(issue):
+    return {**issue, "status": {"name": None}}
+
+
 if path == "user":
     if method != "GET":
         fail(404, "Not Found")
@@ -256,6 +271,8 @@ if method == "GET":
         if single:
             if close_on_status_read:
                 single = {**single, "state": "closed"}
+            if status_read and os.environ.get("GH_MOCK_NULL_STATUS_NAME"):
+                single = null_status_name(single)
             single.setdefault("html_url", issue_url(number))
             answer(single)
         # One issue is visible through both reads upstream, so a fixture that
@@ -264,6 +281,8 @@ if method == "GET":
             if str(entry.get("number")) == number:
                 if close_on_status_read:
                     entry = {**entry, "state": "closed"}
+                if status_read and os.environ.get("GH_MOCK_NULL_STATUS_NAME"):
+                    entry = null_status_name(entry)
                 answer(entry)
         fail(404, "Not Found")
     found = re.fullmatch(r"issues/(\d+)/timeline", route)
@@ -329,6 +348,8 @@ if method in ("POST", "PATCH"):
         issue.setdefault("number", int(number))
         issue.setdefault("html_url", issue_url(number))
         issue.setdefault("state", "open")
+        if "status" in payload and os.environ.get("GH_MOCK_NULL_STATUS_NAME_WRITE"):
+            issue = null_status_name(issue)
         answer(issue)
     found = re.fullmatch(r"issues/(\d+)/labels", route)
     if found and method == "POST":

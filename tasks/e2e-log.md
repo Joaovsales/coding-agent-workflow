@@ -2159,3 +2159,12 @@ Journey: verified comment-history reads, authenticated-user lookup and comment P
 
 Negative host case: unset `GH_HOST` with an issue URL targeting a sole configured GHES host; the canonical GitHub.com Actions context produced no attribution request and no request explicitly bound to GitHub.com. The API token identity limitation and concurrent status/comment races remain documented; no live authorization or concurrency claim is made.
 Result: PASS for the fake-CLI regressions; pending fresh nonce-bound receipt review and full suite.
+
+## CLI Walkthrough — GitHub claim status malformed-response follow-up — 2026-12-03
+Spec: `specs/github-claim-status.md`
+Surface: actual `task-registry claim` CLI against isolated fake `gh`; no genuine GitHub issue changed.
+Evidence command: `bash tests/test-routine-selectors.sh` — 347 passed, 0 failed, 0 xfail, 0 skipped.
+
+Journey: return a null status name on the fresh native-status read and again on the status PATCH response; each is reported as partial success after the durable label and still attempts eligible Actions attribution. Seed the matching run marker with a null author login and verify attribution warns and skips instead of deduplicating or posting a duplicate. Enforce `--hostname github.com` in the fake provider on every attribution API call and assert all comment-history reads, identity reads and comment writes carry the explicit host.
+
+Result: PASS for the real CLI and fake-provider response contracts. Full suite passed: 110 files, 10,095 assertions, one skip.

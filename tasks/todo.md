@@ -3396,7 +3396,7 @@ Step ledger (routine `simplify`):
 ### Slice 1/1 — GitHub claim write
 - [x] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
 
-> Handover: opt-in revision adds `[routines] mirror_claim_status` (absent/off skips status API calls); labels and optional attribution remain independent. Explicit on retains unsupported/null handling, closed-state and ownership guards, approved retry repair, canonical GitHub.com/ASCII run validation, and authenticated run-scoped attribution. Follow-up fixes bind attribution calls to the provider host, skip unknown or GHES targets, clarify silent malformed-context behavior, and cover local claims, failed labels, and repository mismatches. Focused fake CLI passes 335 assertions; full suite passes 110 files / 10,083 assertions. The GET-to-PATCH status race, concurrent same-run comment race, and Actions `GITHUB_TOKEN` `/user` limitation remain documented. No real issue was mutated; pending fresh nonce-bound review before PR.
+> Handover: opt-in revision adds `[routines] mirror_claim_status` (absent/off skips status API calls); labels and optional attribution remain independent. Explicit on retains unsupported/null handling, closed-state and ownership guards, approved retry repair, canonical GitHub.com/ASCII run validation, and authenticated run-scoped attribution. Follow-up fixes bind attribution calls to the provider host, skip unknown or GHES targets, clarify silent malformed-context behavior, and cover local claims, failed labels, repository mismatches, malformed status responses, null marker authors, and every attribution host flag. Focused fake CLI passes 347 assertions; full suite passes 110 files / 10,095 assertions with one skip. The GET-to-PATCH status race, concurrent same-run comment race, and Actions `GITHUB_TOKEN` `/user` limitation remain documented. No real issue was mutated; pending fresh nonce-bound review before PR.
 
 ## Session Summary — [2026-12-03] [99bd798..608efe7]
 - Completed: GitHub claim status synchronization, retry/partial-failure handling and Actions run comments; focused fake-CLI regression (269 assertions).
@@ -3421,4 +3421,9 @@ Step ledger (routine `simplify`):
 ## Session Summary — [2026-12-03] GitHub claim status host-binding follow-up
 - Completed: bound optional attribution to the verified issue host, added GHES/local/failed-label/repository-mismatch CLI regressions, clarified warning behavior, and raised the plugin payload version to 1.8.38.
 - Verification: focused fake-CLI suite 335 passed; full suite 110 files / 10,083 assertions passed with one existing skip.
+- Pending: fresh nonce-bound receipt review before PR; no genuine GitHub issue changed.
+
+## Session Summary — [2026-12-03] GitHub claim status malformed-response follow-up
+- Completed: malformed issue/status API data and unverifiable matching-comment authors now follow the existing partial-success or warning-skip paths; provider-origin validation has one owner and fake-gh enforces explicit host binding on each attribution endpoint.
+- Verification: focused fake-CLI suite 347 passed; full suite 110 files / 10,095 assertions passed with one skip.
 - Pending: fresh nonce-bound receipt review before PR; no genuine GitHub issue changed.

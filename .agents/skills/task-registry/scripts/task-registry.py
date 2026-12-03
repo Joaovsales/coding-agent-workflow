@@ -26,7 +26,6 @@ import os
 import re
 import sys
 import traceback
-import urllib.parse
 from typing import Optional
 
 # Set before the package is imported, and deliberately: this package lives inside
@@ -657,7 +656,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
     if already_claimed:
         if task.is_terminal:
             return f"claim: {task_ref} already carries {config.claim_label}; closed issue left unchanged", 0
-        run_url = _claim_run_url(registry, task) if registry.provider.name == "github" else None
+        run_url = _claim_run_url(registry) if registry.provider.name == "github" else None
         needs_followup = config.mirror_claim_status or bool(run_url)
         if apply_writes and registry.provider.name == "github" and needs_followup:
             if not registry.provider.gate.open:
@@ -692,7 +691,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
     message = f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}"
     if registry.provider.name == "github":
         try:
-            outcomes, status_error = _claim_github_followups(registry, task, _claim_run_url(registry, task))
+            outcomes, status_error = _claim_github_followups(registry, task, _claim_run_url(registry))
         except ProviderError as exc:
             return f"{message}; label write succeeded, but native status update failed — {exc}", 1
         if outcomes:
@@ -721,7 +720,7 @@ def _claim_github_followups(registry, task, run_url: Optional[str]):
     return outcomes, status_error
 
 
-def _claim_run_url(registry: Registry, task) -> Optional[str]:
+def _claim_run_url(registry: Registry) -> Optional[str]:
     """Return only a run URL supplied by a matching GitHub Actions environment."""
     if os.environ.get("GITHUB_ACTIONS", "").casefold() != "true":
         return None
@@ -735,16 +734,6 @@ def _claim_run_url(registry: Registry, task) -> Optional[str]:
     if not re.fullmatch(r"[0-9]+", run_id):
         return None
     if os.environ.get("GITHUB_SERVER_URL", "") != "https://github.com":
-        return None
-    target_url = getattr(task.external, "url", "") if task.external else ""
-    try:
-        target = urllib.parse.urlsplit(target_url)
-    except ValueError:
-        return None
-    target_path = target.path.rstrip("/").casefold()
-    issue_path = f"/{configured_repository}/issues/{task.external.id}".casefold() if task.external else ""
-    if (target.scheme != "https" or target.netloc.casefold() != "github.com"
-            or target_path != issue_path):
         return None
     return f"https://github.com/{repository}/actions/runs/{run_id}"
 

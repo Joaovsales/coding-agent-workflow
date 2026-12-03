@@ -814,6 +814,53 @@ assert_contains "$closed_during_claim" "attribution skipped (issue is closed)" \
 assert_not_contains "$(cat "$F_CLOSED_DURING_STATUS_READ/gh.log")" "comments" \
   "claim: closed-state protection stops before comment-history reads and writes"
 
+F_MALFORMED_STATUS_READ="$(gh_project)"
+write_config "$F_MALFORMED_STATUS_READ" <<'EOF'
+EOF
+set_claim_status_mirror "$F_MALFORMED_STATUS_READ" true
+write_labels "$F_MALFORMED_STATUS_READ" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_MALFORMED_STATUS_READ/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_MALFORMED_STATUS_READ/ghdata/issue-42.json"
+bad_status_read="$(GH_MOCK_NULL_STATUS_NAME=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12349 run_claim "$F_MALFORMED_STATUS_READ" 42 --routine fix --apply --approve)"; bad_status_read_code=$?
+assert_eq "1" "$bad_status_read_code" "claim: a malformed native status read is reported as partial failure"
+assert_contains "$bad_status_read" "label write succeeded" "claim: malformed status read preserves the successful label report"
+assert_contains "$bad_status_read" "comment added" "claim: malformed status read does not block eligible attribution"
+assert_contains "$bad_status_read" "malformed native issue status response" "claim: malformed status name is handled without an uncaught exception"
+
+F_MALFORMED_STATUS_WRITE="$(gh_project)"
+write_config "$F_MALFORMED_STATUS_WRITE" <<'EOF'
+EOF
+set_claim_status_mirror "$F_MALFORMED_STATUS_WRITE" true
+write_labels "$F_MALFORMED_STATUS_WRITE" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_MALFORMED_STATUS_WRITE/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_MALFORMED_STATUS_WRITE/ghdata/issue-42.json"
+bad_status_write="$(GH_MOCK_NULL_STATUS_NAME_WRITE=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12350 run_claim "$F_MALFORMED_STATUS_WRITE" 42 --routine fix --apply --approve)"; bad_status_write_code=$?
+assert_eq "1" "$bad_status_write_code" "claim: a malformed native status write response is reported as partial failure"
+assert_contains "$bad_status_write" "label write succeeded" "claim: malformed status write preserves the successful label report"
+assert_contains "$bad_status_write" "comment added" "claim: malformed status write does not block eligible attribution"
+assert_contains "$bad_status_write" "malformed native status update response" "claim: malformed update response is handled without an uncaught exception"
+
+F_MALFORMED_AUTHOR="$(gh_project)"
+write_config "$F_MALFORMED_AUTHOR" <<'EOF'
+EOF
+write_labels "$F_MALFORMED_AUTHOR" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_MALFORMED_AUTHOR/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_MALFORMED_AUTHOR/ghdata/issue-42.json"
+printf '[{"id":1,"body":"<!-- task-registry:claim run=12351 -->","user":{"login":null}}]' \
+  > "$F_MALFORMED_AUTHOR/ghdata/comments-42.json"
+bad_author="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com \
+  GITHUB_RUN_ID=12351 run_claim "$F_MALFORMED_AUTHOR" 42 --routine fix --apply --approve)"; bad_author_code=$?
+assert_eq "0" "$bad_author_code" "claim: a malformed marker author does not fail the durable claim"
+assert_contains "$bad_author" "attribution skipped (comment authorship could not be verified)" \
+  "claim: a matching marker with a null login is not treated as an authenticated dedupe"
+assert_not_contains "$(cat "$F_MALFORMED_AUTHOR/gh.log")" '--method POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: an unverifiable matching marker does not risk a duplicate comment"
+
 # Only a validated Actions context produces a shareable comment; the marker makes
 # a repeated claim idempotent at the comment boundary too.
 F_URL="$(gh_project)"
@@ -824,23 +871,33 @@ write_labels "$F_URL" bug enhancement design-decision simplify tech-debt documen
 cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_URL/ghdata/issue-42.json"
-commented="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
+commented="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
 assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
 assert_file_contains "$F_URL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: a valid Actions run URL is posted as one concise comment"
 assert_file_contains "$F_URL/gh.log" '--hostname github.com' \
   "claim: attribution reads, identity lookup and comment write bind to the verified provider host"
-again_comment="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; again_comment_code=$?
+again_comment="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; again_comment_code=$?
 assert_eq "0" "$again_comment_code" "claim: Actions comment retry succeeds"
 assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
   "claim: retry does not duplicate its marked comment"
 assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
   "claim: comment uses the supplied matching Actions URL"
-another_run="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12346 run_claim "$F_URL" 42 --routine fix --apply --approve)"; another_run_code=$?
+another_run="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12346 run_claim "$F_URL" 42 --routine fix --apply --approve)"; another_run_code=$?
 assert_eq "0" "$another_run_code" "claim: a different Actions run can add its own attribution"
 assert_contains "$another_run" "comment added" "claim: run-scoped dedupe permits a new run by the same author"
 assert_eq "2" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
   "claim: the same author produces one marker per Actions run"
+host_bound_calls="$(python3 - "$F_URL/gh.log" <<'PY'
+import re, sys
+calls = [line for line in open(sys.argv[1], encoding="utf-8")
+         if "issues/42/comments" in line or re.search(r"(?:^| )user(?: |$)", line)]
+assert calls and all("--hostname github.com" in line for line in calls)
+print(len(calls))
+PY
+)"
+assert_eq "8" "$host_bound_calls" \
+  "claim: comment history, identity lookup and comment POST each bind every request to the verified host"
 assert_not_contains "$(cat "$F_URL/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
   "claim: explicit mirror off makes no native issue-status API reads"
 assert_not_contains "$(cat "$F_URL/gh.log")" '"status": "In progress"' \

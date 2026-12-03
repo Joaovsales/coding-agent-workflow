@@ -344,13 +344,22 @@ class GitHubProvider(TrackerProvider):
         current = self._json([
             "gh", "api", "--header", version_header, self._path("issues", number)
         ])
-        state = (current.get("state") or "").casefold()
+        if not isinstance(current, dict):
+            raise ProviderError("github: malformed issue response during native status read")
+        state = current.get("state")
+        if not isinstance(state, str) or state.casefold() not in {"open", "closed"}:
+            raise ProviderError("github: malformed issue state during native status read")
+        state = state.casefold()
         if state != "open":
             return "native status skipped (issue is not open)", state == "closed"
 
-        status_value = current.get("status") or {}
-        status = status_value.get("name", "") if isinstance(status_value, dict) else str(status_value)
-        status = status.strip()
+        status_value = current.get("status")
+        if status_value is None:
+            status = ""
+        elif isinstance(status_value, dict) and isinstance(status_value.get("name"), str):
+            status = status_value["name"].strip()
+        else:
+            raise ProviderError("github: malformed native issue status response")
         if status.casefold() == "in progress":
             result = "status already In progress"
         elif not status or status.casefold() in {"backlog", "todo"}:
@@ -362,8 +371,15 @@ class GitHubProvider(TrackerProvider):
                 "PATCH", self._path("issues", number), {"status": "In progress"},
                 headers=(version_header,),
             )
-            confirmed = response.get("status") or {}
-            confirmed = confirmed.get("name", "") if isinstance(confirmed, dict) else str(confirmed)
+            if not isinstance(response, dict):
+                raise ProviderError("github: malformed native status update response")
+            confirmed_value = response.get("status")
+            if confirmed_value is None:
+                confirmed = ""
+            elif isinstance(confirmed_value, dict) and isinstance(confirmed_value.get("name"), str):
+                confirmed = confirmed_value["name"].strip()
+            else:
+                raise ProviderError("github: malformed native status update response")
             if not confirmed:
                 result = "status skipped (GitHub issue statuses unavailable for this repository)"
             elif confirmed.casefold() == "in progress":
@@ -382,11 +398,16 @@ class GitHubProvider(TrackerProvider):
         number = self._number(task.external)
         try:
             target = urllib.parse.urlsplit(task.external.url)
+            run = urllib.parse.urlsplit(run_url)
         except ValueError:
             return "attribution skipped (provider host or repository could not be verified)"
+        expected_issue_path = f"/{self._repo()}/issues/{number}".casefold()
+        expected_run_path = f"/{self._repo()}/actions/runs/".casefold()
         if (target.scheme != "https" or target.netloc.casefold() != "github.com"
-                or target.path.rstrip("/").casefold()
-                != f"/{self._repo()}/issues/{number}".casefold()):
+                or target.path.rstrip("/").casefold() != expected_issue_path
+                or run.scheme != "https" or run.netloc.casefold() != "github.com"
+                or run.query or run.fragment
+                or not re.fullmatch(re.escape(expected_run_path) + r"[0-9]+", run.path.casefold())):
             return "attribution skipped (provider host or repository could not be verified)"
         hostname = "github.com"
         try:
@@ -404,21 +425,21 @@ class GitHubProvider(TrackerProvider):
             return "attribution skipped (comment authorship could not be verified)"
         try:
             identity = self._json(["gh", "api", "--hostname", hostname, "user"])
-            login = identity.get("login") or ""
         except ProviderError as exc:
             return f"attribution skipped (authenticated author unavailable: {_unprefixed(exc)})"
+        login = identity.get("login") if isinstance(identity, dict) else None
         if not isinstance(login, str) or not login:
             return "attribution skipped (authenticated author unavailable)"
-        run_id = re.search(r"/actions/runs/(\d+)$", run_url)
-        if not run_id:
-            return "attribution skipped (run URL is not canonical)"
-        marker = f"<!-- task-registry:claim run={run_id.group(1)} -->"
-        if any(
-            marker in (entry.get("body") or "")
-            and (entry.get("user") or {}).get("login", "").casefold() == login.casefold()
-            for entry in comments
-        ):
-            return "run comment already present from authenticated user"
+        run_id = run.path.rsplit("/", 1)[-1]
+        marker = f"<!-- task-registry:claim run={run_id} -->"
+        for entry in comments:
+            if marker not in entry["body"]:
+                continue
+            author_login = entry["user"].get("login")
+            if not isinstance(author_login, str) or not author_login:
+                return "attribution skipped (comment authorship could not be verified)"
+            if author_login.casefold() == login.casefold():
+                return "run comment already present from authenticated user"
         try:
             self.gate.authorize(f"comment on issue #{number} for claim", self.name)
             self._write("POST", self._path("issues", number, "comments"), {
