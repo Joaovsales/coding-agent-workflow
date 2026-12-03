@@ -2079,3 +2079,72 @@ Negative inputs: a tab embedded in `GITHUB_SERVER_URL`, Unicode decimal run IDs,
 
 Evidence command: `bash tests/test-routine-selectors.sh` — 323 passed, 0 failed, 0 xfail, 0 skipped. Full output: `/tmp/claim-status-73e7bd6-focused.log`.
 Result: PASS for the actual CLI and isolated provider contract. Live GitHub authorization and concurrent API behavior remain BLOCKED: no isolated authorized test facility was provided, and genuine issue mutation is forbidden.
+
+## CLI Walkthrough — GitHub claim status acceptance criteria — 2026-12-03 73e7bd6
+
+Spec: `specs/github-claim-status.md`
+Code commit: `73e7bd66c8c48095aa8762077622f8dfb928a68a`
+Surface: real Python CLI; isolated fake `gh` provider; no genuine GitHub issue changed.
+Evidence command: `bash tests/test-routine-selectors.sh` — 323 passed, 0 failed, 0 xfail, 0 skipped. Full output: `/tmp/claim-status-73e7bd6-focused.log`.
+
+### AC-1: A new eligible GitHub claim always writes the configured label; it requests native `In progress` only when `mirror_claim_status` is true.
+Journey: run the claim in fixture repositories with no mirror setting, explicit false, and explicit true.
+Steps executed: absent and false write the configured label without status API calls; true reads and sets eligible status.
+Negative: absence and false produce no native status API read or write.
+Result: PASS — fake-CLI contract.
+
+### AC-2: Existing `In review` and later statuses are not reset, including on an idempotent retry.
+Journey: claim one fixture issue already in `In review`, then retry an already-claimed fixture issue in `In review` and inspect both API call logs.
+Steps executed: both labels remain durable and the CLI reports preserved status.
+Negative: no `In progress` status patch is sent for `In review`.
+Result: PASS — fake-CLI contract.
+
+### AC-3: A failed status read or write after a successful label write reports partial success; eligible attribution is still attempted and retry can repair status.
+Journey: fail status GET and PATCH separately with a valid Actions run context, then repair PATCH on retry.
+Steps executed: each failure reports that the claim label succeeded and still posts the eligible comment; retry repairs status and finds the existing run marker.
+Negative: each injected status error remains non-zero and visible.
+Result: PASS — fake-CLI contract.
+
+### AC-4: A valid matching Actions run URL with canonical GitHub.com server and ASCII decimal run ID creates one concise comment; serial retries do not duplicate it; private or malformed runtime values create no comment.
+Journey: claim with canonical GitHub Actions context and check the comment body.
+Steps executed: the canonical ASCII run creates a shareable URL comment and same-run retry leaves one comment.
+Negative: a tabbed server URL, Unicode decimal run ID, foreign origin, or private Orca ID produces no attribution.
+Result: PASS — fake-CLI contract.
+
+### AC-5: Dry runs and local-provider claims perform no GitHub writes, and existing eligibility and approval gates remain intact.
+Journey: execute the existing real CLI dry-run/local-provider and approved GitHub claim cases.
+Steps executed: local and dry-run flows avoid GitHub writes; eligible approved claims write the configured label.
+Negative: an ineligible or unapproved claim does not make tracker writes.
+Result: PASS — fake/local CLI contract.
+
+### AC-6: Focused fake-CLI regression evidence exercises the actual CLI without mutating a real issue.
+Journey: run `bash tests/test-routine-selectors.sh`, which invokes the actual `task-registry claim` command with the fake `gh` executable first on `PATH`.
+Steps executed: all 323 assertions pass against disposable fixture state.
+Negative: unknown or disallowed fake routes fail; no credentials or real issue are used.
+Result: PASS.
+
+### AC-7: Unsupported status responses are non-fatal; status request failures preserve the successful label, report partial failure, and do not block eligible attribution or retry repair.
+Journey: return HTTP 200 with `status: null`, then inject GET/PATCH errors.
+Steps executed: unsupported status leaves the claim successful and attribution proceeds; HTTP errors are reported as partial failures and eligible attribution remains attempted.
+Negative: status failures are not swallowed and remain repairable on retry.
+Result: PASS — fake-CLI contract.
+
+### AC-8: Closed issues and retries owned by another routine trigger no status or attribution writes; a fresh status read that finds a closed issue skips attribution; an unapproved already-claimed retry remains a successful no-op.
+Journey: simulate an issue closing between the initial claim read and fresh status read; also run wrong-owner and unapproved retry fixtures.
+Steps executed: the closed status read yields a status skip; owner/approval checks refuse repair before tracker writes.
+Negative: no comment-history read or comment post follows the fresh closed result.
+Result: PASS — fake-CLI contract.
+
+### AC-9: Serial comment dedupe is run-scoped and authenticated-author-scoped; another run by the same author may comment; truncated history and foreign HTTPS origins skip attribution without failing the claim.
+Journey: retry the same run as the authenticated fixture user, then claim on a second run as that user.
+Steps executed: retry retains one comment; the second run gets its own comment.
+Negative: truncated comment history, foreign origin, and a marker posted by another author do not suppress a valid comment.
+Result: PASS — fake-CLI contract. Concurrent comment-post races are documented but not simulated.
+
+### AC-10: Missing and explicit false settings cause no native status-mirror API reads or writes; run attribution remains separately available; explicit true retains guarded mirroring behavior.
+Journey: execute absent, explicit-off and explicit-on claim fixtures.
+Steps executed: absent/off show no versioned status calls; Actions attribution remains independent; true mirrors eligible status.
+Negative: off never sends native issue-status requests.
+Result: PASS — fake-CLI contract.
+
+Live GitHub limitation: authorization and server-side concurrent API behavior were not driven. No isolated authorized facility was provided, and genuine issue mutation is forbidden; fake-CLI evidence proves the real command's request and response handling only.
