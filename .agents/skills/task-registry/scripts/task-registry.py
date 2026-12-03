@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import traceback
+import urllib.parse
 from typing import Optional
 
 # Set before the package is imported, and deliberately: this package lives inside
@@ -648,7 +650,17 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
             "must re-triage it and explicitly remove the hold before routine work resumes."
         ), 1
 
-    if has_label(task.labels, config.claim_label):
+    already_claimed = has_label(task.labels, config.claim_label)
+    if already_claimed:
+        if apply_writes and registry.provider.name == "github":
+            try:
+                outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
+            except ProviderError as exc:
+                return (
+                    f"claim: {task_ref} already carries {config.claim_label}; label is intact, "
+                    f"but native status/comment repair failed — {exc}"
+                ), 1
+            return f"claim: {task_ref} already carries {config.claim_label}; {outcome}", 0
         return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
 
     actual = select_routine(task.labels, config)
@@ -662,7 +674,38 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
 
     labels = tuple(add_unique_labels(task.labels, (config.claim_label,)))
     registry.provider.update_task(task.with_(labels=labels))
-    return f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}", 0
+    message = f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}"
+    if registry.provider.name == "github":
+        try:
+            outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
+        except ProviderError as exc:
+            return f"{message}; label write succeeded, but native status/comment sync failed — {exc}", 1
+        message += f"; {outcome}"
+    return message, 0
+
+
+def _claim_run_url(registry: Registry) -> Optional[str]:
+    """Return only a run URL supplied by a matching GitHub Actions environment."""
+    if os.environ.get("GITHUB_ACTIONS", "").casefold() != "true":
+        return None
+    configured_repository = registry.config.repository or getattr(registry.provider, "repository", None)
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if (not configured_repository
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or repository.casefold() != configured_repository.casefold()):
+        return None
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if not run_id.isdigit():
+        return None
+    try:
+        server = urllib.parse.urlsplit(os.environ.get("GITHUB_SERVER_URL", ""))
+        server.port  # force malformed port validation before using netloc in a URL
+    except ValueError:
+        return None
+    if (server.scheme != "https" or not server.hostname or server.username
+            or server.password or server.path or server.query or server.fragment):
+        return None
+    return f"{server.scheme}://{server.netloc}/{repository}/actions/runs/{run_id}"
 
 
 def _producer_refusal(routine: str, command: str) -> str:

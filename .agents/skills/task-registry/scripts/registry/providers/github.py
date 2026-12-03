@@ -75,6 +75,7 @@ LIST_LIMIT = 500
 #: Same reasoning for the label vocabulary. It backs a pass/fail gate now, so a
 #: silently truncated read would report existing labels as missing.
 LABEL_LIST_LIMIT = 1000
+GITHUB_API_VERSION = "2026-03-10"
 #: GitHub issue references are numbers. Enforced before a reference reaches argv,
 #: so a crafted index row cannot smuggle a second flag into a `gh` invocation.
 REF_RE = re.compile(r"^[0-9]+$")
@@ -334,6 +335,60 @@ class GitHubProvider(TrackerProvider):
             return
         self._add_issue_labels(self._number(task.external), additions)
 
+    def sync_claim_status(self, task: Task, comment: Optional[str] = None) -> str:
+        """Set native issue status without moving work back from a later state."""
+        if task.external is None:
+            raise ProviderError(f"github: cannot update status for {task.id} — no issue reference")
+        number = self._number(task.external)
+        current = self._json(["gh", "api", self._path("issues", number)])
+        status = current.get("status") or {}
+        status = status.get("name", "") if isinstance(status, dict) else str(status)
+        status = status.strip()
+        if status.casefold() in {"in review", "done", "not planned", "duplicate"}:
+            result = f"status preserved ({status})"
+        elif status.casefold() == "in progress":
+            result = "status already In progress"
+        elif not status or status.casefold() in {"backlog", "todo"}:
+            self.gate.authorize(f"set In progress status on issue #{number}", self.name)
+            response = self._write(
+                "PATCH", self._path("issues", number), {"status": "In progress"},
+                headers=(f"X-GitHub-Api-Version: {GITHUB_API_VERSION}",),
+            )
+            confirmed = response.get("status") or {}
+            confirmed = confirmed.get("name", "") if isinstance(confirmed, dict) else str(confirmed)
+            if confirmed.casefold() != "in progress":
+                raise ProviderError(
+                    f"github: issue #{number}: native In progress status was not confirmed; "
+                    "GitHub issue statuses may be unavailable for this repository"
+                )
+            result = "status set to In progress"
+        else:
+            result = f"status preserved ({status})"
+
+        if comment:
+            comments, complete = self._paged(f"issues/{number}/comments", 300)
+            if not complete:
+                raise ProviderError(
+                    f"github: issue #{number}: comments are too numerous to safely check for "
+                    "an existing claim comment"
+                )
+            marker = "<!-- task-registry:claim -->"
+            if not any(marker in (entry.get("body") or "") for entry in comments):
+                try:
+                    self.gate.authorize(f"comment on issue #{number} for claim", self.name)
+                    self._write("POST", self._path("issues", number, "comments"), {
+                        "body": f"{marker}\nClaimed for {task.id}: {comment}"
+                    })
+                except ProviderError as exc:
+                    raise ProviderError(
+                        f"github: issue #{number}: {result}, but claim comment failed — "
+                        f"{_unprefixed(exc)}"
+                    ) from exc
+                result += "; comment added"
+            else:
+                result += "; claim comment already present"
+        return result
+
     def close_task(self, task: Task, resolution: str = "done") -> Task:
         if task.external is None:
             raise ProviderError(f"github: cannot close {task.id} — it has no issue reference")
@@ -583,11 +638,13 @@ class GitHubProvider(TrackerProvider):
                 return entries, True
         return entries, False
 
-    def _write(self, method: str, path: str, payload: Dict):
+    def _write(self, method: str, path: str, payload: Dict, headers: Sequence[str] = ()):
         """One REST write. The JSON payload travels on stdin through `--input -`,
         never as `-f` fields: argv is capped near 32K on Windows and issue
         bodies reach 64K, and `labels` is a list."""
         command = ["gh", "api", "--method", method, path, "--input", "-"]
+        for header in headers:
+            command.extend(("--header", header))
         return self._json(command, input=json.dumps(payload))
 
     def _add_issue_labels(self, number: str, labels: Sequence[str]) -> None:

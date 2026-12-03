@@ -48,6 +48,15 @@ simplify = /make-it-simpler, /plan, /build, /quality-gate, /wrap-up-session
 build = /build, /quality-gate, /wrap-up-session
 ```
 
+GitHub claims keep the configured claim label and also set native issue status to
+`In progress` when the repository supports GitHub's issue-status preview. A retry
+repairs missing status but preserves `In review` and later states. If GitHub
+Actions supplies a matching run context, the claim adds one deduplicated comment
+with that run URL; local providers and dry runs do not write to GitHub.
+The status update uses REST API version `2026-03-10`; GitHub currently documents
+issue statuses as a public preview, so unsupported repositories may ignore the
+status field. See [Update an issue](https://docs.github.com/en/rest/issues/issues?apiVersion=2026-03-10).
+
 ## Credentials
 
 None are read from this file. GitHub uses whatever credential `gh api user` succeeds with.

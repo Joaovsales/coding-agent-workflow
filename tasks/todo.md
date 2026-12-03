@@ -3388,3 +3388,10 @@ Step ledger (routine `simplify`):
 
 - Completed: #497 GitHub fixtures explicitly approve only the intended external writes.
 - Pending: revised-head CI checks.
+
+## Plan: GitHub claim status
+> Spec: specs/github-claim-status.md
+- [ ] GitHub claim status <!-- task-id: plan.specs-github-claim-status-md -->
+
+### Slice 1/1 — GitHub claim write
+- [ ] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note

@@ -42,6 +42,7 @@
 #   GH_MOCK_FAIL_ROUTE  a route under the repository (`issues/42/labels`) whose
 #                       writes alone exit 1, so a test can fail the second call
 #                       of a two-call write and leave the first one standing
+#   GH_MOCK_FAIL_STATUS fail only native issue status writes
 #   GH_MOCK_FAIL_READS  when set, every read under the repository answers 502,
 #                       the "could not ask" a caller must not read as "not found"
 #   GH_MOCK_NO_CCR      when set, the `pulls/<n>/ccr/*` routes answer 404, the
@@ -82,6 +83,8 @@ while [ "$#" -gt 0 ]; do
         exit 1
       fi
       body="$(cat)"; shift 2 ;;
+    --header|-H)
+      shift 2 ;;
     -f|-F|--field|--raw-field)
       echo "gh mock: $1 is refused -- payloads travel on stdin through --input -" >&2
       exit 1 ;;
@@ -250,6 +253,9 @@ if method == "GET":
         # An issue with no timeline fixture has an empty timeline, the way a
         # fresh issue does; a fixture lists REST timeline events verbatim.
         answer(page(load(f"timeline-{found.group(1)}.json", default=[])))
+    found = re.fullmatch(r"issues/(\d+)/comments", route)
+    if found:
+        answer(page(load(f"comments-{found.group(1)}.json", default=[])))
     if route == "labels":
         answer(page(load("labels.json")))
     if route == "pulls":
@@ -276,7 +282,10 @@ if method == "GET":
         answer(protection)
 
 if method in ("POST", "PATCH"):
-    if os.environ.get("GH_MOCK_FAIL") or os.environ.get("GH_MOCK_FAIL_ROUTE", "\0") == route:
+    status_write = method == "PATCH" and route.startswith("issues/") and (body or {}).get("status")
+    if (os.environ.get("GH_MOCK_FAIL")
+            or os.environ.get("GH_MOCK_FAIL_ROUTE", "\0") == route
+            or (status_write and os.environ.get("GH_MOCK_FAIL_STATUS"))):
         fail(403, "Resource not accessible by integration")
     if method == "POST" and route == "issues":
         payload = require_body("title", "body")
@@ -286,8 +295,17 @@ if method in ("POST", "PATCH"):
     found = re.fullmatch(r"issues/(\d+)", route)
     if found and method == "PATCH":
         payload = require_body()
-        answer({"number": int(found.group(1)), "html_url": issue_url(found.group(1)),
-                "state": payload.get("state", "open")})
+        number = found.group(1)
+        issue = load(f"issue-{number}.json", default={})
+        if not issue:
+            issue = next((entry for entry in load("issues.json", default=[])
+                          if str(entry.get("number")) == number), {})
+        issue.update(payload)
+        save(f"issue-{number}.json", issue)
+        issue.setdefault("number", int(number))
+        issue.setdefault("html_url", issue_url(number))
+        issue.setdefault("state", "open")
+        answer(issue)
     found = re.fullmatch(r"issues/(\d+)/labels", route)
     if found and method == "POST":
         payload = require_body("labels")
@@ -295,8 +313,12 @@ if method in ("POST", "PATCH"):
         answer([{"name": name} for name in payload["labels"]])
     found = re.fullmatch(r"issues/(\d+)/comments", route)
     if found and method == "POST":
-        require_body("body")
-        answer({"id": 1, "html_url": issue_url(found.group(1)) + "#issuecomment-1"})
+        payload = require_body("body")
+        number = found.group(1)
+        comments = load(f"comments-{number}.json", default=[])
+        comments.append({"id": len(comments) + 1, "body": payload["body"]})
+        save(f"comments-{number}.json", comments)
+        answer({"id": len(comments), "html_url": issue_url(number) + f"#issuecomment-{len(comments)}"})
     if method == "POST" and route == "labels":
         payload = require_body("name")
         entries = load("labels.json", default=[])

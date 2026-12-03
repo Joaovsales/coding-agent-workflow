@@ -618,6 +618,12 @@ assert_eq "0" "$claim_code" "claim: writes the claim label for the owning routin
 assert_contains "$claim_out" "wrote in-progress to 42" "claim: the write is reported"
 assert_file_contains "$F_CLAIM/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
   "claim: the label reaches the tracker — the read half is not the whole guard"
+assert_file_contains "$F_CLAIM/gh.log" '"status": "In progress"' \
+  "claim: a GitHub issue is moved to the native In progress status"
+assert_file_contains "$F_CLAIM/gh.log" 'X-GitHub-Api-Version: 2026-03-10' \
+  "claim: native issue status uses the documented current API version"
+assert_contains "$claim_out" "status set to In progress" \
+  "claim: reports the confirmed native issue status"
 
 # A retried routine must not need to know whether its first attempt got through.
 # The label is set directly here because the gh mock does not persist a label write
@@ -630,11 +636,83 @@ cat > "$F_CLAIM/ghdata/issues.json" <<'EOF'
   "created_at":"2026-08-01T00:00:00Z","updated_at":"2026-08-01T00:00:00Z","body":""}
 ]
 EOF
-printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+printf '{"number":42,"title":"Crash","body":"","status":"In review","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
   > "$F_CLAIM/ghdata/issue-42.json"
+: > "$F_CLAIM/gh.log"
 claim_again="$(run_claim "$F_CLAIM" 42 --routine fix --apply --approve)"; again_code=$?
 assert_eq "0" "$again_code" "claim: re-claiming an already-claimed issue is not an error"
 assert_contains "$claim_again" "already carries" "claim: idempotent, and says so"
+assert_contains "$claim_again" "status preserved (In review)" \
+  "claim: a retry does not move an issue out of review"
+assert_not_contains "$(cat "$F_CLAIM/gh.log")" '"status": "In progress"' \
+  "claim: the retry does not reset a later native status"
+
+F_REVIEW="$(gh_project)"
+write_config "$F_REVIEW" <<'EOF'
+EOF
+write_labels "$F_REVIEW" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_REVIEW/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","body":"","status":"In review","labels":[{"name":"bug"}]}' \
+  > "$F_REVIEW/ghdata/issue-42.json"
+review_claim="$(run_claim "$F_REVIEW" 42 --routine fix --apply --approve)"; review_code=$?
+assert_eq "0" "$review_code" "claim: a fresh claim can add its label to an issue in review"
+assert_contains "$review_claim" "status preserved (In review)" \
+  "claim: a fresh claim also preserves an existing review status"
+assert_not_contains "$(cat "$F_REVIEW/gh.log")" '"status": "In progress"' \
+  "claim: a fresh claim does not reset an issue already in review"
+
+# The label is a successful, independent write when a preview status write fails;
+# retrying the existing claim can repair the native status later.
+F_PARTIAL="$(gh_project)"
+write_config "$F_PARTIAL" <<'EOF'
+EOF
+write_labels "$F_PARTIAL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_PARTIAL/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_PARTIAL/ghdata/issue-42.json"
+partial="$(GH_MOCK_FAIL_STATUS=1 run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; partial_code=$?
+assert_eq "1" "$partial_code" "claim: a failed native status write is a partial failure"
+assert_contains "$partial" "label write succeeded" "claim: partial failure reports the successful label write"
+assert_file_contains "$F_PARTIAL/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: status failure does not hide the successful configured label write"
+printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+  > "$F_PARTIAL/ghdata/issue-42.json"
+retried="$(run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; retry_code=$?
+assert_eq "0" "$retry_code" "claim: retry repairs status after the partial failure"
+assert_contains "$retried" "already carries in-progress" "claim: retry does not rewrite the claim label"
+assert_contains "$retried" "status set to In progress" "claim: retry repairs missing native status"
+
+# Only a validated Actions context produces a shareable comment; the marker makes
+# a repeated claim idempotent at the comment boundary too.
+F_URL="$(gh_project)"
+write_config "$F_URL" <<'EOF'
+EOF
+write_labels "$F_URL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_URL/ghdata/issue-42.json"
+commented="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
+assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
+assert_file_contains "$F_URL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: a valid Actions run URL is posted as one concise comment"
+again_comment="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; again_comment_code=$?
+assert_eq "0" "$again_comment_code" "claim: Actions comment retry succeeds"
+assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
+  "claim: retry does not duplicate its marked comment"
+assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
+  "claim: comment uses the supplied matching Actions URL"
+
+F_PRIVATE="$(gh_project)"
+write_config "$F_PRIVATE" <<'EOF'
+EOF
+write_labels "$F_PRIVATE" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_URL/ghdata/issues.json" "$F_PRIVATE/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_PRIVATE/ghdata/issue-42.json"
+private_context="$(ORCA_SESSION_ID=orca_session_id:private GITHUB_REPOSITORY=fixture-owner/fixture-repo run_claim "$F_PRIVATE" 42 --routine fix --apply --approve)"; private_code=$?
+assert_eq "0" "$private_code" "claim: a private Orca session alone does not break the claim"
+assert_not_contains "$(cat "$F_PRIVATE/gh.log")" "comments" \
+  "claim: private Orca session IDs do not create shareable comments"
 
 claim_missing="$(run_claim "$F_CLAIM" 999 --routine fix --apply --approve)"; missing_code=$?
 assert_eq "1" "$missing_code" "claim: an unknown issue exits non-zero"
