@@ -422,7 +422,8 @@ class GitHubProvider(TrackerProvider):
             return "attribution skipped (comment body could not be verified)"
         run_id = run.path.rsplit("/", 1)[-1]
         marker = f"<!-- task-registry:claim run={run_id} -->"
-        matching_comments = [entry for entry in comments if marker in entry["body"]]
+        expected_body = f"{marker}\nClaimed via GitHub Actions: {run_url}"
+        matching_comments = [entry for entry in comments if entry["body"] == expected_body]
         try:
             identity = self._json(["gh", "api", "--hostname", hostname, "user"])
         except ProviderError as exc:
@@ -442,7 +443,7 @@ class GitHubProvider(TrackerProvider):
         try:
             self.gate.authorize(f"comment on issue #{number} for claim", self.name)
             self._write("POST", self._path("issues", number, "comments"), {
-                "body": f"{marker}\nClaimed via GitHub Actions: {run_url}"
+                "body": expected_body
             }, hostname=hostname)
         except ProviderError as exc:
             return f"attribution failed ({_unprefixed(exc)})"

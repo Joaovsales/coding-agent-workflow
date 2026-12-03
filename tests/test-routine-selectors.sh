@@ -917,7 +917,7 @@ write_labels "$F_MALFORMED_AUTHOR" bug enhancement design-decision simplify tech
 cp "$F_CLAIM/ghdata/issues.json" "$F_MALFORMED_AUTHOR/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_MALFORMED_AUTHOR/ghdata/issue-42.json"
-printf '[{"id":1,"body":"<!-- task-registry:claim run=12351 -->","user":{"login":null}}]' \
+printf '[{"id":1,"body":"<!-- task-registry:claim run=12351 -->\\nClaimed via GitHub Actions: https://github.com/fixture-owner/fixture-repo/actions/runs/12351","user":{"login":null}}]' \
   > "$F_MALFORMED_AUTHOR/ghdata/comments-42.json"
 bad_author="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com \
   GITHUB_RUN_ID=12351 run_claim "$F_MALFORMED_AUTHOR" 42 --routine fix --apply --approve)"; bad_author_code=$?
@@ -1005,19 +1005,25 @@ cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
 cat > "$F_URL/ghdata/issue-42.json" <<'EOF'
 {"number":42,"title":"Crash","state":"open","body":"<!-- task-registry:begin -->\ntask-id: issue-controlled-<!-- task-registry:claim run=12346 -->\nkind: task\n<!-- task-registry:end -->","labels":[{"name":"bug"}]}
 EOF
+printf '[{"id":1,"body":"<!-- task-registry:claim run=12345 -->","user":{"login":"fixture-user"}}]' \
+  > "$F_URL/ghdata/comments-42.json"
 commented="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
 assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
 assert_file_contains "$F_URL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
-  "claim: a valid Actions run URL is posted as one concise comment"
+  "claim: a marker-only comment from the authenticated author does not suppress attribution"
 assert_file_contains "$F_URL/gh.log" '--hostname github.com' \
   "claim: attribution reads, identity lookup and comment write bind to the verified provider host"
+assert_eq "2" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
+  "claim: a marker-only same-author comment is retained beside the generated attribution"
 again_comment="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; again_comment_code=$?
 assert_eq "0" "$again_comment_code" "claim: Actions comment retry succeeds"
-assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
+assert_contains "$again_comment" "run comment already present" \
+  "claim: exact generated attribution content still deduplicates on retry"
+assert_eq "2" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
   "claim: retry does not duplicate its marked comment"
 assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
   "claim: comment uses the supplied matching Actions URL"
-comment_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["body"])' "$F_URL/ghdata/comments-42.json")"
+comment_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[1]["body"])' "$F_URL/ghdata/comments-42.json")"
 expected_comment_body=$'<!-- task-registry:claim run=12345 -->\nClaimed via GitHub Actions: https://github.com/fixture-owner/fixture-repo/actions/runs/12345'
 assert_eq "$expected_comment_body" "$comment_body" \
   "claim: comment contains only the generated run marker, fixed text, and validated run URL"
@@ -1026,7 +1032,7 @@ assert_not_contains "$comment_body" "issue-controlled" \
 another_run="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12346 run_claim "$F_URL" 42 --routine fix --apply --approve)"; another_run_code=$?
 assert_eq "0" "$another_run_code" "claim: a different Actions run can add its own attribution"
 assert_contains "$another_run" "comment added" "claim: run-scoped dedupe permits a new run by the same author"
-assert_eq "2" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
+assert_eq "3" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
   "claim: the same author produces one marker per Actions run"
 host_bound_calls="$(python3 - "$F_URL/gh.log" <<'PY'
 import re, sys
