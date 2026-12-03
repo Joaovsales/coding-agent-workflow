@@ -418,13 +418,11 @@ class GitHubProvider(TrackerProvider):
             return f"attribution skipped (comment history unavailable: {_unprefixed(exc)})"
         if not complete:
             return "attribution skipped (comment history exceeds safe lookup limit)"
-        if not all(
-            isinstance(entry, dict)
-            and isinstance(entry.get("body"), str)
-            and isinstance(entry.get("user"), dict)
-            for entry in comments
-        ):
-            return "attribution skipped (comment authorship could not be verified)"
+        if not all(isinstance(entry.get("body"), str) for entry in comments):
+            return "attribution skipped (comment body could not be verified)"
+        run_id = run.path.rsplit("/", 1)[-1]
+        marker = f"<!-- task-registry:claim run={run_id} -->"
+        matching_comments = [entry for entry in comments if marker in entry["body"]]
         try:
             identity = self._json(["gh", "api", "--hostname", hostname, "user"])
         except ProviderError as exc:
@@ -432,12 +430,11 @@ class GitHubProvider(TrackerProvider):
         login = identity.get("login") if isinstance(identity, dict) else None
         if not isinstance(login, str) or not login:
             return "attribution skipped (authenticated author unavailable)"
-        run_id = run.path.rsplit("/", 1)[-1]
-        marker = f"<!-- task-registry:claim run={run_id} -->"
-        for entry in comments:
-            if marker not in entry["body"]:
-                continue
-            author_login = entry["user"].get("login")
+        for entry in matching_comments:
+            author = entry.get("user")
+            if not isinstance(author, dict):
+                return "attribution skipped (comment authorship could not be verified)"
+            author_login = author.get("login")
             if not isinstance(author_login, str) or not author_login:
                 return "attribution skipped (comment authorship could not be verified)"
             if author_login.casefold() == login.casefold():

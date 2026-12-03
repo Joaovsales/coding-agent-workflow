@@ -640,7 +640,8 @@ assert_not_contains "$(cat "$F_CLAIM/gh.log" 2>/dev/null || echo "no-writes")" "
   "AC2: a refused producer claim writes nothing"
 
 # Dry-run is the default for every write in this CLI, and claim is a write.
-claim_dry="$(run_claim "$F_CLAIM" 42 --routine fix)"; claim_dry_code=$?
+claim_dry="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12340 run_claim "$F_CLAIM" 42 --routine fix)"; claim_dry_code=$?
 assert_eq "1" "$claim_dry_code" "claim: dry-run is the default — a write needs --apply"
 assert_not_contains "$claim_dry" "wrote in-progress" "claim: a dry run writes nothing"
 # AC10, the half stdout cannot prove. "Writes nothing" is a claim about the
@@ -650,6 +651,8 @@ assert_not_contains "$claim_dry" "wrote in-progress" "claim: a dry run writes no
 # below, so the two directions are pinned with one mechanism.
 assert_file_not_matches "$F_CLAIM/gh.log" "--method" \
   "AC10: a dry run reaches the tracker with no label write at all"
+assert_not_contains "$(cat "$F_CLAIM/gh.log")" "issues/42/comments" \
+  "claim: eligible Actions context does not trigger comment calls during a dry run"
 # "...and says so": the refusal has to name the flag that would proceed, or the
 # operator learns only that something was refused.
 assert_contains "$claim_dry" "--apply" \
@@ -698,11 +701,15 @@ assert_contains "$claim_again" "status preserved (In review)" \
   "claim: a retry does not move an issue out of review"
 assert_not_contains "$(cat "$F_CLAIM/gh.log")" '"status": "In progress"' \
   "claim: the retry does not reset a later native status"
-owner_retry="$(run_claim "$F_CLAIM" 42 --routine plan --apply --approve)"; owner_retry_code=$?
+owner_retry="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12341 \
+  run_claim "$F_CLAIM" 42 --routine plan --apply --approve)"; owner_retry_code=$?
 assert_eq "1" "$owner_retry_code" "claim: wrong-routine retry is refused before repair"
 assert_contains "$owner_retry" "belongs to fix" "claim: retry ownership is checked without the claim label"
 assert_not_contains "$(cat "$F_CLAIM/gh.log")" "--method" \
   "claim: wrong-routine retry performs no tracker writes"
+assert_not_contains "$(cat "$F_CLAIM/gh.log")" "issues/42/comments" \
+  "claim: eligible Actions context does not trigger comment calls on a wrong-routine retry"
 
 F_REVIEW="$(gh_project)"
 write_config "$F_REVIEW" <<'EOF'
@@ -729,12 +736,16 @@ write_labels "$F_UNAPPROVED" bug enhancement design-decision simplify tech-debt 
 cp "$F_CLAIM/ghdata/issues.json" "$F_UNAPPROVED/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
   > "$F_UNAPPROVED/ghdata/issue-42.json"
-unapproved_retry="$(run_claim "$F_UNAPPROVED" 42 --routine fix --apply)"; unapproved_code=$?
+unapproved_retry="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12342 \
+  run_claim "$F_UNAPPROVED" 42 --routine fix --apply)"; unapproved_code=$?
 assert_eq "0" "$unapproved_code" "claim: unapproved idempotent retry remains a successful no-op"
-assert_contains "$unapproved_retry" "repair requires --approve" \
+assert_contains "$unapproved_retry" "requires --approve" \
   "claim: an unapproved repair is explained without failing the existing claim"
 assert_not_contains "$(cat "$F_UNAPPROVED/gh.log")" "--method" \
   "claim: an unapproved retry makes no GitHub writes"
+assert_not_contains "$(cat "$F_UNAPPROVED/gh.log")" "issues/42/comments" \
+  "claim: eligible Actions context does not trigger comment calls on an unapproved retry"
 
 F_CLOSED="$(gh_project)"
 write_config "$F_CLOSED" <<'EOF'
@@ -796,6 +807,18 @@ assert_file_contains "$F_STATUS_READ_FAILURE/gh.log" 'issues/42/labels --input -
   "claim: status GET failure retains the successful configured label"
 assert_file_contains "$F_STATUS_READ_FAILURE/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: eligible attribution is attempted after status GET failure"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+  > "$F_STATUS_READ_FAILURE/ghdata/issue-42.json"
+read_retried="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12347 \
+  run_claim "$F_STATUS_READ_FAILURE" 42 --routine fix --apply --approve)"; read_retry_code=$?
+assert_eq "0" "$read_retry_code" "claim: retry repairs status after the failed status GET"
+assert_contains "$read_retried" "status set to In progress" \
+  "claim: retry confirms the status after the failed status GET"
+assert_contains "$read_retried" "run comment already present" \
+  "claim: retry deduplicates attribution posted after the failed status GET"
+assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_STATUS_READ_FAILURE/ghdata/comments-42.json")" \
+  "claim: attribution remains singular after status GET repair"
 
 F_CLOSED_DURING_STATUS_READ="$(gh_project)"
 write_config "$F_CLOSED_DURING_STATUS_READ" <<'EOF'
@@ -861,6 +884,27 @@ assert_contains "$bad_author" "attribution skipped (comment authorship could not
 assert_not_contains "$(cat "$F_MALFORMED_AUTHOR/gh.log")" '--method POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: an unverifiable matching marker does not risk a duplicate comment"
 
+F_IRRELEVANT_NULL_AUTHOR="$(gh_project)"
+write_config "$F_IRRELEVANT_NULL_AUTHOR" <<'EOF'
+EOF
+write_labels "$F_IRRELEVANT_NULL_AUTHOR" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cat > "$F_IRRELEVANT_NULL_AUTHOR/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Crash","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
+EOF
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_IRRELEVANT_NULL_AUTHOR/ghdata/issue-42.json"
+printf '[{"id":2,"body":"unrelated comment","user":null}]' \
+  > "$F_IRRELEVANT_NULL_AUTHOR/ghdata/comments-42.json"
+irrelevant_null_author="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com \
+  GITHUB_RUN_ID=12353 run_claim "$F_IRRELEVANT_NULL_AUTHOR" 42 --routine fix --apply --approve)"; irrelevant_author_code=$?
+assert_eq "0" "$irrelevant_author_code" \
+  "claim: an unrelated comment with a null author does not fail attribution"
+assert_contains "$irrelevant_null_author" "comment added" \
+  "claim: a null author is irrelevant when the comment has no matching run marker"
+assert_file_contains "$F_IRRELEVANT_NULL_AUTHOR/gh.log" \
+  'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: a valid run comment is posted after an unrelated null-author record"
+
 for malformed_shape in malformed-json null-page object-page null-entry object-entry malformed-fields second-page-null second-page-whitespace; do
   F_MALFORMED_COMMENTS="$(gh_project)"
   write_config "$F_MALFORMED_COMMENTS" <<'EOF'
@@ -882,6 +926,10 @@ EOF
   if [[ "$malformed_shape" == "second-page-whitespace" ]]; then
     assert_contains "$malformed_comments" "comment history unavailable: gh returned blank JSON output" \
       "claim: whitespace on a later comments page warns that comment history is unavailable"
+  fi
+  if [[ "$malformed_shape" == "malformed-fields" ]]; then
+    assert_contains "$malformed_comments" "attribution skipped (comment body could not be verified)" \
+      "claim: an invalid comment body warns and skips attribution"
   fi
   assert_file_contains "$F_MALFORMED_COMMENTS/gh.log" \
     'issues/42/labels --input - {"labels": ["in-progress"]}' \
