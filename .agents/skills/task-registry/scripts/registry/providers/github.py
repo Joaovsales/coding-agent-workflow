@@ -651,6 +651,8 @@ class GitHubProvider(TrackerProvider):
                 f"github: label listing hit its {LABEL_LIST_LIMIT}-label cap, so the "
                 "vocabulary is partial and the selector check would be wrong"
             )
+        if any(not isinstance(entry.get("name"), str) for entry in payload):
+            raise ProviderError("github: label listing contained a malformed label entry")
         self._known_labels = tuple(entry["name"] for entry in payload)
         return self._known_labels
 
@@ -697,6 +699,10 @@ class GitHubProvider(TrackerProvider):
                 command.extend(("--hostname", hostname))
             command.append(self._path(f"{route}?{query}"))
             batch = self._json(command)
+            if not isinstance(batch, list):
+                raise ProviderError(f"github: {route} page {page} did not return a JSON array")
+            if any(not isinstance(entry, dict) for entry in batch):
+                raise ProviderError(f"github: {route} page {page} contained a non-object entry")
             entries.extend(batch)
             if len(batch) < PAGE_SIZE:
                 return entries, True

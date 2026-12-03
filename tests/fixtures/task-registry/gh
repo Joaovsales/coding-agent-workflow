@@ -47,6 +47,8 @@
 #   GH_MOCK_CLOSE_ON_STATUS_READ return the issue closed only for a native status read
 #   GH_MOCK_STATUS_UNAVAILABLE  successful status PATCH is ignored and returns status:null
 #   GH_MOCK_FAIL_COMMENT_READS fail only issue-comment history reads
+#   GH_MOCK_COMMENT_RESPONSE return a malformed comment page/entry shape
+#   GH_MOCK_MALFORMED_LABEL_ENTRY return a label object with a non-string name
 #   GH_MOCK_NO_USER            fail the authenticated-user identity lookup
 #   GH_MOCK_FAIL_READS  when set, every read under the repository answers 502,
 #                       the "could not ask" a caller must not read as "not found"
@@ -294,8 +296,28 @@ if method == "GET":
     if found:
         if os.environ.get("GH_MOCK_FAIL_COMMENT_READS"):
             fail(502, "Comment history unavailable")
+        response = os.environ.get("GH_MOCK_COMMENT_RESPONSE")
+        if response == "malformed-json":
+            sys.stdout.write("{")
+            sys.exit(0)
+        if response == "null-page":
+            answer(None)
+        if response == "object-page":
+            answer({})
+        if response == "null-entry":
+            answer([None])
+        if response == "object-entry":
+            answer([{}])
+        if response == "malformed-fields":
+            answer([{"body": None, "user": {}}])
+        if response == "second-page-null":
+            if query.get("page", "1") == "1":
+                answer([{"body": "", "user": {"login": "fixture-user"}} for _ in range(100)])
+            answer(None)
         answer(page(load(f"comments-{found.group(1)}.json", default=[])))
     if route == "labels":
+        if os.environ.get("GH_MOCK_MALFORMED_LABEL_ENTRY"):
+            answer([{"name": None}])
         answer(page(load("labels.json")))
     if route == "pulls":
         pulls = load("pulls.json", default=[])

@@ -2168,3 +2168,12 @@ Evidence command: `bash tests/test-routine-selectors.sh` — 347 passed, 0 faile
 Journey: return a null status name on the fresh native-status read and again on the status PATCH response; each is reported as partial success after the durable label and still attempts eligible Actions attribution. Seed the matching run marker with a null author login and verify attribution warns and skips instead of deduplicating or posting a duplicate. Enforce `--hostname github.com` in the fake provider on every attribution API call and assert all comment-history reads, identity reads and comment writes carry the explicit host.
 
 Result: PASS for the real CLI and fake-provider response contracts. Full suite passed: 110 files, 10,095 assertions, one skip.
+
+## CLI Walkthrough — GitHub claim status comment-page boundary follow-up — 2026-12-03
+Spec: `specs/github-claim-status.md`
+Surface: actual `task-registry claim` CLI against isolated fake `gh`; no genuine GitHub issue changed.
+Evidence command: `bash tests/test-routine-selectors.sh` — 386 passed, 0 failed, 0 xfail, 0 skipped.
+
+Journey: malformed comment history responses cover malformed JSON, null and object page payloads, null/object entries, malformed body/user fields, and a null page on page two after a full first page. Every case keeps the successful claim label and mirrored status, emits an attribution skip warning, and sends no comment POST. A malformed neighboring labels entry also fails through the provider error path. The failed-label case now supplies its label vocabulary, verifies the fake provider rejected the actual label POST, then verifies no native-status or attribution follow-up occurred.
+
+Result: PASS for actual CLI handling against isolated fake-provider responses. Full suite passed: 110 files, 10,134 assertions, one skip.

@@ -861,6 +861,44 @@ assert_contains "$bad_author" "attribution skipped (comment authorship could not
 assert_not_contains "$(cat "$F_MALFORMED_AUTHOR/gh.log")" '--method POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: an unverifiable matching marker does not risk a duplicate comment"
 
+for malformed_shape in malformed-json null-page object-page null-entry object-entry malformed-fields second-page-null; do
+  F_MALFORMED_COMMENTS="$(gh_project)"
+  write_config "$F_MALFORMED_COMMENTS" <<'EOF'
+EOF
+  set_claim_status_mirror "$F_MALFORMED_COMMENTS" true
+  write_labels "$F_MALFORMED_COMMENTS" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+  cp "$F_CLAIM/ghdata/issues.json" "$F_MALFORMED_COMMENTS/ghdata/issues.json"
+  printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+    > "$F_MALFORMED_COMMENTS/ghdata/issue-42.json"
+  malformed_comments="$(GH_MOCK_COMMENT_RESPONSE="$malformed_shape" GITHUB_ACTIONS=true \
+    GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com \
+    GITHUB_RUN_ID=12352 run_claim "$F_MALFORMED_COMMENTS" 42 --routine fix --apply --approve)"; malformed_comments_code=$?
+  assert_eq "0" "$malformed_comments_code" \
+    "claim: malformed comment response '$malformed_shape' does not fail the durable claim"
+  assert_contains "$malformed_comments" "status set to In progress" \
+    "claim: malformed comment response '$malformed_shape' preserves successful status mirroring"
+  assert_contains "$malformed_comments" "attribution skipped" \
+    "claim: malformed comment response '$malformed_shape' warns and skips optional attribution"
+  assert_file_contains "$F_MALFORMED_COMMENTS/gh.log" \
+    'issues/42/labels --input - {"labels": ["in-progress"]}' \
+    "claim: malformed comment response '$malformed_shape' follows the successful label write"
+  assert_not_contains "$(cat "$F_MALFORMED_COMMENTS/gh.log")" \
+    '--method POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+    "claim: malformed comment response '$malformed_shape' does not post an attribution comment"
+done
+
+F_MALFORMED_LABEL_ENTRY="$(gh_project)"
+write_config "$F_MALFORMED_LABEL_ENTRY" <<'EOF'
+EOF
+write_labels "$F_MALFORMED_LABEL_ENTRY" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_MALFORMED_LABEL_ENTRY/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_MALFORMED_LABEL_ENTRY/ghdata/issue-42.json"
+malformed_label_entry="$(GH_MOCK_MALFORMED_LABEL_ENTRY=1 run_claim "$F_MALFORMED_LABEL_ENTRY" 42 --routine fix --apply --approve)"; malformed_label_code=$?
+assert_eq "1" "$malformed_label_code" "claim: a malformed neighboring label entry fails closed"
+assert_contains "$malformed_label_entry" "malformed label entry" \
+  "claim: malformed label fields use the provider error path rather than raising a type error"
+
 # Only a validated Actions context produces a shareable comment; the marker makes
 # a repeated claim idempotent at the comment boundary too.
 F_URL="$(gh_project)"
@@ -973,12 +1011,17 @@ F_LABEL_FAILURE="$(gh_project)"
 write_config "$F_LABEL_FAILURE" <<'EOF'
 EOF
 set_claim_status_mirror "$F_LABEL_FAILURE" true
+write_labels "$F_LABEL_FAILURE" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_CLAIM/ghdata/issues.json" "$F_LABEL_FAILURE/ghdata/issues.json"
 printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_LABEL_FAILURE/ghdata/issue-42.json"
 label_failure="$(GH_MOCK_FAIL_ROUTE=issues/42/labels GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
   GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=34571 run_claim "$F_LABEL_FAILURE" 42 --routine fix --apply --approve)"; label_failure_code=$?
 assert_eq "1" "$label_failure_code" "claim: a failed label write fails the claim"
+assert_contains "$label_failure" "Resource not accessible by integration" \
+  "claim: the fake provider rejects the label POST"
+assert_file_contains "$F_LABEL_FAILURE/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/labels' \
+  "claim: the failed-label regression reaches the label POST"
 assert_not_contains "$(cat "$F_LABEL_FAILURE/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
   "claim: a failed label write skips native status reads and writes"
 assert_not_contains "$(cat "$F_LABEL_FAILURE/gh.log")" "comments" \
