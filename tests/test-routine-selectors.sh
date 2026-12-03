@@ -923,6 +923,20 @@ assert_contains "$closed_during_claim" "native status skipped (issue is not open
   "claim: status synchronization observes the issue closing after the initial read"
 assert_contains "$closed_during_claim" "attribution skipped (issue is closed)" \
   "claim: a freshly closed issue suppresses the optional attribution attempt"
+assert_eq "yes" "$(python3 - "$F_CLOSED_DURING_STATUS_READ/gh.log" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+print("yes" if any(
+    "--header X-GitHub-Api-Version: 2026-03-10" in line
+    and "repos/fixture-owner/fixture-repo/issues/42" in line
+    and line.startswith("api ")
+    for line in lines
+) else "no")
+PY
+)" "claim: fixture performs the fresh versioned issue GET that reports closed"
+assert_not_contains "$(cat "$F_CLOSED_DURING_STATUS_READ/gh.log")" \
+  'api --method PATCH repos/fixture-owner/fixture-repo/issues/42 --input - --header X-GitHub-Api-Version: 2026-03-10 {"status": "In progress"}' \
+  "claim: a fresh closed status read prevents a native status PATCH"
 assert_not_contains "$(cat "$F_CLOSED_DURING_STATUS_READ/gh.log")" "comments" \
   "claim: closed-state protection stops before comment-history reads and writes"
 
