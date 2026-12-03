@@ -442,7 +442,7 @@ class GitHubProvider(TrackerProvider):
         try:
             self.gate.authorize(f"comment on issue #{number} for claim", self.name)
             self._write("POST", self._path("issues", number, "comments"), {
-                "body": f"{marker}\nClaimed task {task.id}: {run_url}"
+                "body": f"{marker}\nClaimed via GitHub Actions: {run_url}"
             }, hostname=hostname)
         except ProviderError as exc:
             return f"attribution failed ({_unprefixed(exc)})"

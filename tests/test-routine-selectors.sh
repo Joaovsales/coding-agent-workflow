@@ -726,6 +726,25 @@ assert_contains "$review_claim" "status preserved (In review)" \
 assert_not_contains "$(cat "$F_REVIEW/gh.log")" '"status": "In progress"' \
   "claim: a fresh claim does not reset an issue already in review"
 
+F_DONE_STATUS="$(gh_project)"
+write_config "$F_DONE_STATUS" <<'EOF'
+EOF
+set_claim_status_mirror "$F_DONE_STATUS" true
+write_labels "$F_DONE_STATUS" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cat > "$F_DONE_STATUS/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Done status","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
+EOF
+printf '{"number":42,"title":"Done status","state":"open","body":"","status":{"id":9,"name":"Done","category":"completed"},"labels":[{"name":"bug"}]}' \
+  > "$F_DONE_STATUS/ghdata/issue-42.json"
+done_claim="$(run_claim "$F_DONE_STATUS" 42 --routine fix --apply --approve)"; done_code=$?
+assert_eq "0" "$done_code" "claim: open issue with native Done status is still claimable"
+assert_contains "$done_claim" "status preserved (Done)" \
+  "claim: native Done status is preserved on an open issue"
+assert_file_contains "$F_DONE_STATUS/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: configured label is written while preserving native Done status"
+assert_not_contains "$(cat "$F_DONE_STATUS/gh.log")" '"status": "In progress"' \
+  "claim: native Done status is never reset to In progress"
+
 F_UNAPPROVED="$(gh_project)"
 write_config "$F_UNAPPROVED" <<'EOF'
 EOF
@@ -762,6 +781,30 @@ assert_eq "1" "$closed_code" "claim: a closed issue cannot be newly claimed"
 assert_contains "$closed_claim" "it is closed" "claim: a closed issue is refused before mutation"
 assert_not_contains "$(cat "$F_CLOSED/gh.log")" "--method" \
   "claim: a closed issue causes no writes that could reopen it"
+
+for mirror_status in true false; do
+  F_CLOSED_RETRY="$(gh_project)"
+  write_config "$F_CLOSED_RETRY" <<'EOF'
+EOF
+  set_claim_status_mirror "$F_CLOSED_RETRY" "$mirror_status"
+  write_labels "$F_CLOSED_RETRY" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+  cat > "$F_CLOSED_RETRY/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Closed retry","state":"closed","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"},{"name":"in-progress"}],"body":""}]
+EOF
+  printf '{"number":42,"title":"Closed retry","state":"closed","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+    > "$F_CLOSED_RETRY/ghdata/issue-42.json"
+  closed_retry="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com \
+    GITHUB_RUN_ID=12355 run_claim "$F_CLOSED_RETRY" 42 --routine fix --apply --approve)"; closed_retry_code=$?
+  assert_eq "0" "$closed_retry_code" "claim: closed already-claimed retry succeeds with status mirroring $mirror_status"
+  assert_contains "$closed_retry" "closed issue left unchanged" \
+    "claim: closed already-claimed retry is a no-op with status mirroring $mirror_status"
+  assert_not_contains "$(cat "$F_CLOSED_RETRY/gh.log")" "issues/42/comments" \
+    "claim: closed already-claimed retry skips eligible attribution with status mirroring $mirror_status"
+  assert_not_contains "$(cat "$F_CLOSED_RETRY/gh.log")" "X-GitHub-Api-Version" \
+    "claim: closed already-claimed retry skips native status reads with status mirroring $mirror_status"
+  assert_not_contains "$(cat "$F_CLOSED_RETRY/gh.log")" "--method" \
+    "claim: closed already-claimed retry makes no writes with status mirroring $mirror_status"
+done
 
 # The label is a successful, independent write when a preview status write fails;
 # retrying the existing claim can repair the native status later.
@@ -959,8 +1002,9 @@ EOF
 set_claim_status_mirror "$F_URL" false
 write_labels "$F_URL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
-printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
-  > "$F_URL/ghdata/issue-42.json"
+cat > "$F_URL/ghdata/issue-42.json" <<'EOF'
+{"number":42,"title":"Crash","state":"open","body":"<!-- task-registry:begin -->\ntask-id: issue-controlled-<!-- task-registry:claim run=12346 -->\nkind: task\n<!-- task-registry:end -->","labels":[{"name":"bug"}]}
+EOF
 commented="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
 assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
 assert_file_contains "$F_URL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
@@ -973,6 +1017,12 @@ assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[
   "claim: retry does not duplicate its marked comment"
 assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
   "claim: comment uses the supplied matching Actions URL"
+comment_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["body"])' "$F_URL/ghdata/comments-42.json")"
+expected_comment_body=$'<!-- task-registry:claim run=12345 -->\nClaimed via GitHub Actions: https://github.com/fixture-owner/fixture-repo/actions/runs/12345'
+assert_eq "$expected_comment_body" "$comment_body" \
+  "claim: comment contains only the generated run marker, fixed text, and validated run URL"
+assert_not_contains "$comment_body" "issue-controlled" \
+  "claim: issue-controlled task metadata is excluded from comment content"
 another_run="$(GH_MOCK_REQUIRE_ATTRIBUTION_HOST=github.com GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12346 run_claim "$F_URL" 42 --routine fix --apply --approve)"; another_run_code=$?
 assert_eq "0" "$another_run_code" "claim: a different Actions run can add its own attribution"
 assert_contains "$another_run" "comment added" "claim: run-scoped dedupe permits a new run by the same author"
