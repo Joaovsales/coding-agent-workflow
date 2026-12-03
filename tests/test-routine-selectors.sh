@@ -927,16 +927,25 @@ assert_eq "yes" "$(python3 - "$F_CLOSED_DURING_STATUS_READ/gh.log" <<'PY'
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 print("yes" if any(
-    "--header X-GitHub-Api-Version: 2026-03-10" in line
-    and "repos/fixture-owner/fixture-repo/issues/42" in line
-    and line.startswith("api ")
+    line.startswith(
+        "api --header X-GitHub-Api-Version: 2026-03-10 "
+        "repos/fixture-owner/fixture-repo/issues/42"
+    )
     for line in lines
 ) else "no")
 PY
 )" "claim: fixture performs the fresh versioned issue GET that reports closed"
-assert_not_contains "$(cat "$F_CLOSED_DURING_STATUS_READ/gh.log")" \
-  'api --method PATCH repos/fixture-owner/fixture-repo/issues/42 --input - --header X-GitHub-Api-Version: 2026-03-10 {"status": "In progress"}' \
-  "claim: a fresh closed status read prevents a native status PATCH"
+assert_eq "no" "$(python3 - "$F_CLOSED_DURING_STATUS_READ/gh.log" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+print("yes" if any(
+    "api --method PATCH" in line
+    and "repos/fixture-owner/fixture-repo/issues/42" in line
+    and '"status": "In progress"' in line
+    for line in lines
+) else "no")
+PY
+)" "claim: a fresh closed status read prevents a native status PATCH"
 assert_not_contains "$(cat "$F_CLOSED_DURING_STATUS_READ/gh.log")" "comments" \
   "claim: closed-state protection stops before comment-history reads and writes"
 
