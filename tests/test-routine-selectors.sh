@@ -861,7 +861,7 @@ assert_contains "$bad_author" "attribution skipped (comment authorship could not
 assert_not_contains "$(cat "$F_MALFORMED_AUTHOR/gh.log")" '--method POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: an unverifiable matching marker does not risk a duplicate comment"
 
-for malformed_shape in malformed-json null-page object-page null-entry object-entry malformed-fields second-page-null; do
+for malformed_shape in malformed-json null-page object-page null-entry object-entry malformed-fields second-page-null second-page-whitespace; do
   F_MALFORMED_COMMENTS="$(gh_project)"
   write_config "$F_MALFORMED_COMMENTS" <<'EOF'
 EOF
@@ -879,6 +879,10 @@ EOF
     "claim: malformed comment response '$malformed_shape' preserves successful status mirroring"
   assert_contains "$malformed_comments" "attribution skipped" \
     "claim: malformed comment response '$malformed_shape' warns and skips optional attribution"
+  if [[ "$malformed_shape" == "second-page-whitespace" ]]; then
+    assert_contains "$malformed_comments" "comment history unavailable: gh returned blank JSON output" \
+      "claim: whitespace on a later comments page warns that comment history is unavailable"
+  fi
   assert_file_contains "$F_MALFORMED_COMMENTS/gh.log" \
     'issues/42/labels --input - {"labels": ["in-progress"]}' \
     "claim: malformed comment response '$malformed_shape' follows the successful label write"

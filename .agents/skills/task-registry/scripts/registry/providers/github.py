@@ -411,7 +411,9 @@ class GitHubProvider(TrackerProvider):
             return "attribution skipped (provider host or repository could not be verified)"
         hostname = "github.com"
         try:
-            comments, complete = self._paged(f"issues/{number}/comments", 300, hostname=hostname)
+            comments, complete = self._paged(
+                f"issues/{number}/comments", 300, hostname=hostname, reject_blank=True
+            )
         except ProviderError as exc:
             return f"attribution skipped (comment history unavailable: {_unprefixed(exc)})"
         if not complete:
@@ -684,7 +686,10 @@ class GitHubProvider(TrackerProvider):
         """A REST path under this repository: `repos/<owner>/<name>/<parts...>`."""
         return "/".join(["repos", self._repo(), *parts])
 
-    def _paged(self, route: str, cap: int, *params: str, hostname: Optional[str] = None) -> Tuple[List[Dict], bool]:
+    def _paged(
+        self, route: str, cap: int, *params: str, hostname: Optional[str] = None,
+        reject_blank: bool = False,
+    ) -> Tuple[List[Dict], bool]:
         """A REST list read `PAGE_SIZE` at a time, and whether it was complete.
 
         Paging stops at the first short page or at `cap` entries. Reaching the
@@ -698,7 +703,7 @@ class GitHubProvider(TrackerProvider):
             if hostname:
                 command.extend(("--hostname", hostname))
             command.append(self._path(f"{route}?{query}"))
-            batch = self._json(command)
+            batch = self._json(command, reject_blank=True) if reject_blank else self._json(command)
             if not isinstance(batch, list):
                 raise ProviderError(f"github: {route} page {page} did not return a JSON array")
             if any(not isinstance(entry, dict) for entry in batch):
@@ -772,9 +777,11 @@ class GitHubProvider(TrackerProvider):
             )
         return completed.returncode, output
 
-    def _json(self, command: Sequence[str], input: Optional[str] = None):
+    def _json(self, command: Sequence[str], input: Optional[str] = None, reject_blank: bool = False):
         _, output = self._run(command, input=input)
         payload = output[output.find("[") :] if output.lstrip().startswith("[") else output
+        if reject_blank and not payload.strip():
+            raise ProviderError("github: gh returned blank JSON output")
         try:
             return json.loads(payload.strip() or "[]")
         except json.JSONDecodeError as exc:

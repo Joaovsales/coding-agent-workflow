@@ -314,6 +314,11 @@ if method == "GET":
             if query.get("page", "1") == "1":
                 answer([{"body": "", "user": {"login": "fixture-user"}} for _ in range(100)])
             answer(None)
+        if response == "second-page-whitespace":
+            if query.get("page", "1") == "1":
+                answer([{"body": "", "user": {"login": "fixture-user"}} for _ in range(100)])
+            sys.stdout.write(" \t\n  \n")
+            sys.exit(0)
         answer(page(load(f"comments-{found.group(1)}.json", default=[])))
     if route == "labels":
         if os.environ.get("GH_MOCK_MALFORMED_LABEL_ENTRY"):
