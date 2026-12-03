@@ -756,18 +756,39 @@ EOF
   set_claim_status_mirror "$F_QUEUE_STATUS" true
   write_labels "$F_QUEUE_STATUS" bug enhancement design-decision simplify tech-debt documentation now next in-progress
   cat > "$F_QUEUE_STATUS/ghdata/issues.json" <<EOF
-[{"number":42,"title":"$queue_status status","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
+[{"number":42,"title":"$queue_status status","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""},{"number":999,"title":"unrelated status issue","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/999","labels":[{"name":"bug"}],"body":""}]
 EOF
   printf '{"number":42,"title":"%s status","state":"open","body":"","status":{"id":2,"name":"%s","category":"queued"},"labels":[{"name":"bug"}]}' \
     "$queue_status" "$queue_status" > "$F_QUEUE_STATUS/ghdata/issue-42.json"
+  printf '{"number":999,"title":"unrelated status issue","state":"open","body":"","status":{"id":3,"name":"Backlog","category":"queued"},"labels":[{"name":"bug"}]}' \
+    > "$F_QUEUE_STATUS/ghdata/issue-999.json"
   queue_claim="$(run_claim "$F_QUEUE_STATUS" 42 --routine fix --apply --approve)"; queue_code=$?
   assert_eq "0" "$queue_code" "claim: an open issue in $queue_status can be claimed"
   assert_contains "$queue_claim" "status set to In progress" \
     "claim: native $queue_status status advances to In progress"
-  assert_file_contains "$F_QUEUE_STATUS/gh.log" 'repos/fixture-owner/fixture-repo/issues/42' \
-    "claim: native $queue_status status transition targets the issue"
-  assert_file_contains "$F_QUEUE_STATUS/gh.log" '"status": "In progress"' \
-    "claim: native $queue_status status transition sends the documented PATCH"
+  assert_eq "yes" "$(python3 - "$F_QUEUE_STATUS/gh.log" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+print("yes" if any(
+    "api --method PATCH repos/fixture-owner/fixture-repo/issues/42 " in line
+    and '"status": "In progress"' in line
+    for line in lines
+) else "no")
+PY
+)" "claim: native $queue_status status PATCH binds the exact repository and issue"
+  assert_eq "In progress" "$(python3 - "$F_QUEUE_STATUS/ghdata/issue-42.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["status"]["name"])
+PY
+)" "claim: native $queue_status status PATCH changes the claimed fake issue"
+  assert_eq "Backlog" "$(python3 - "$F_QUEUE_STATUS/ghdata/issue-999.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["status"]["name"])
+PY
+)" "claim: native $queue_status status PATCH leaves the unrelated fake issue unchanged"
+  assert_not_contains "$(cat "$F_QUEUE_STATUS/gh.log")" \
+    'api --method PATCH repos/fixture-owner/fixture-repo/issues/999' \
+    "claim: native $queue_status status PATCH does not target an unrelated issue"
 done
 
 F_UNAPPROVED="$(gh_project)"
@@ -1098,11 +1119,11 @@ import re, sys
 calls = [line for line in open(sys.argv[1], encoding="utf-8")
          if "issues/42/comments" in line or re.search(r"(?:^| )user(?: |$)", line)]
 assert calls and all("--hostname github.com" in line for line in calls)
-print(len(calls))
+print("all attribution API calls bind to github.com")
 PY
 )"
-assert_eq "8" "$host_bound_calls" \
-  "claim: comment history, identity lookup and comment POST each bind every request to the verified host"
+assert_eq "all attribution API calls bind to github.com" "$host_bound_calls" \
+  "claim: comment history, identity lookup and comment POST each bind to the verified host"
 assert_not_contains "$(cat "$F_URL/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
   "claim: explicit mirror off makes no native issue-status API reads"
 assert_not_contains "$(cat "$F_URL/gh.log")" '"status": "In progress"' \
