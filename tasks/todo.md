@@ -3391,7 +3391,14 @@ Step ledger (routine `simplify`):
 
 ## Plan: GitHub claim status
 > Spec: specs/github-claim-status.md
-- [ ] GitHub claim status <!-- task-id: plan.specs-github-claim-status-md -->
+- [x] GitHub claim status <!-- task-id: plan.specs-github-claim-status-md -->
 
 ### Slice 1/1 — GitHub claim write
-- [ ] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
+- [x] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
+
+> Handover: landed 99bd798..608efe7 — `claim` preserves the configured label policy and writes/repairs native GitHub `In progress` status without downgrading later status; only a validated matching GitHub Actions run URL creates one marked comment; fake-CLI regression passed 269 assertions; API v2026-03-10 issue statuses remain public preview.
+
+## Session Summary — [2026-12-03] [99bd798..608efe7]
+- Completed: GitHub claim status synchronization, retry/partial-failure handling and Actions run comments; focused fake-CLI regression (269 assertions).
+- Pending: independent coordinator review, full suite and upstream PR checks.
+- Carry-forward: native issue status is a public preview and is verified from the API response.

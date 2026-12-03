@@ -1361,3 +1361,10 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Preserved omitted index summaries and validated changed existing rows before persistence.
 - Exercised explicit clearing, preview/apply refusal and both GitHub creation paths with disposable CLI fixtures.
 - Learning: [Distinguish an omitted index summary from an explicit empty update](solutions/bugs/distinguish-an-omitted-index-summary-from-an-explicit-empty-update.md).
+
+### [2026-12-03] — GitHub claim status
+
+- Implemented native GitHub `In progress` status after successful claims, preserving `In review` and later states and keeping status repairs available after partial failure.
+- Added a deduplicated Actions run comment only for validated repository-matching runtime context; no comment is generated from private Orca session IDs.
+- Verified with `bash tests/test-routine-selectors.sh` (269 passed) and Python compilation; no real issue was mutated.
+- Pending: coordinator independent review, full suite and PR checks.
