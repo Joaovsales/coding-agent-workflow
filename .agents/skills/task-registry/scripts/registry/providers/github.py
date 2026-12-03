@@ -481,7 +481,7 @@ class GitHubProvider(TrackerProvider):
         number = str(issue.get("number", ""))
         ref = ExternalRef("github", number, issue.get("html_url", ""))
         self._note_block_state(number, issue.get("body") or "")
-        extra: Dict[str, str] = {}
+        extra: Dict[str, str] = {"github_issue_state": state}
         if issue.get("state_reason"):
             extra["state_reason"] = issue["state_reason"]
         return task_from_metadata(

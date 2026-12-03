@@ -610,6 +610,13 @@ def _blocker_line(registry: Registry, blocker) -> str:
     return BLOCKER_LINES[blocker.reason].format(name=name, ref=blocker.reference)
 
 
+def _claim_issue_is_closed(registry: Registry, task: Task) -> bool:
+    """Use GitHub's issue state for claim safety, not a configured status mapping."""
+    if registry.provider.name == "github" and "github_issue_state" in task.extra:
+        return task.extra["github_issue_state"] == "closed"
+    return task.is_terminal
+
+
 def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
     """Write the claim label, then best-effort repair GitHub's native status."""
     config = registry.config
@@ -683,7 +690,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
                 return message, 0
         return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
 
-    if task.is_terminal:
+    if _claim_issue_is_closed(registry, task):
         return f"task-registry: refusing to claim {task_ref} — it is closed", 1
 
     labels = tuple(add_unique_labels(task.labels, (config.claim_label,)))

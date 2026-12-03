@@ -772,10 +772,11 @@ lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 print("yes" if any(
     "api --method PATCH repos/fixture-owner/fixture-repo/issues/42 " in line
     and '"status": "In progress"' in line
+    and "--header X-GitHub-Api-Version: 2026-03-10" in line
     for line in lines
 ) else "no")
 PY
-)" "claim: native $queue_status status PATCH binds the exact repository and issue"
+)" "claim: native $queue_status status PATCH binds the exact repository, issue, payload, and API version"
   assert_eq "In progress" "$(python3 - "$F_QUEUE_STATUS/ghdata/issue-42.json" <<'PY'
 import json, sys
 print(json.load(open(sys.argv[1], encoding="utf-8"))["status"]["name"])
@@ -827,6 +828,46 @@ assert_eq "1" "$closed_code" "claim: a closed issue cannot be newly claimed"
 assert_contains "$closed_claim" "it is closed" "claim: a closed issue is refused before mutation"
 assert_not_contains "$(cat "$F_CLOSED/gh.log")" "--method" \
   "claim: a closed issue causes no writes that could reopen it"
+
+# A configured terminal registry status is not the GitHub issue state. Keep
+# this open issue claimable when a project maps one of its labels to `done`.
+F_OPEN_MAPPED_DONE="$(gh_project)"
+write_config "$F_OPEN_MAPPED_DONE" <<'EOF'
+EOF
+"$PY" - "$F_OPEN_MAPPED_DONE/docs/task-tracking.md" <<'PY'
+import pathlib, sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+index = text.rfind("```")
+if index < 0:
+    raise SystemExit("fixture config has no closing INI fence")
+text = text[:index] + "[status]\ndone = label:finished-locally\n\n" + text[index:]
+path.write_text(text, encoding="utf-8")
+PY
+set_claim_status_mirror "$F_OPEN_MAPPED_DONE" false
+write_labels "$F_OPEN_MAPPED_DONE" bug design-decision enhancement documentation simplify tech-debt now next in-progress finished-locally
+cat > "$F_OPEN_MAPPED_DONE/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Open but logically done","state":"open","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"},{"name":"finished-locally"}],"body":""}]
+EOF
+mapped_done_workflow="$(
+  cd "$F_OPEN_MAPPED_DONE" && PATH="$F_OPEN_MAPPED_DONE/bin:$PATH" \
+    GH_MOCK_DIR="$F_OPEN_MAPPED_DONE/ghdata" GH_MOCK_LOG="$F_OPEN_MAPPED_DONE/gh.log" \
+    "$PY" "$CLI" workflow 42 --repo "$F_OPEN_MAPPED_DONE" 2>&1
+)"; mapped_done_workflow_code=$?
+assert_eq "1" "$mapped_done_workflow_code" \
+  "claim: the configured label still maps the open issue to terminal workflow status"
+assert_contains "$mapped_done_workflow" "is done" \
+  "claim: the fake issue's configured status mapping remains active"
+mapped_done_claim="$(run_claim "$F_OPEN_MAPPED_DONE" 42 --routine fix --apply --approve)"; mapped_done_claim_code=$?
+assert_eq "0" "$mapped_done_claim_code" \
+  "claim: an open GitHub issue mapped to done remains claimable"
+assert_file_contains "$F_OPEN_MAPPED_DONE/gh.log" \
+  'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: the open issue mapped to done receives the configured claim label"
+assert_not_contains "$(cat "$F_OPEN_MAPPED_DONE/gh.log")" \
+  'X-GitHub-Api-Version: 2026-03-10' \
+  "claim: explicit mirror off makes no native status API read for an open mapped-done issue"
 
 for mirror_status in true false; do
   F_CLOSED_RETRY="$(gh_project)"
