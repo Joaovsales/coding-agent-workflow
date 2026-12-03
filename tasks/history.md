@@ -1368,3 +1368,11 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Added a deduplicated Actions run comment only for validated repository-matching runtime context; no comment is generated from private Orca session IDs.
 - Verified with `bash tests/test-routine-selectors.sh` (269 passed) and Python compilation; no real issue was mutated.
 - Pending: coordinator independent review, full suite and PR checks.
+
+### [2026-12-03] — GitHub claim status review corrections
+
+- Claude Opus 5.5 findings: unsupported status `null` is a non-fatal skip; retries preserve the no-op without approval; comment history truncation and author lookup failures skip attribution; run markers are scoped to run and authenticated user; fake `gh` now returns object/null status shapes.
+- Sol 6.2 findings: retries validate routine ownership without the claim label; closed issues are refused before fresh writes; run URLs are restricted to the configured GitHub.com host/repository; the outdated claim docstring and missing regressions were corrected.
+- Verified `python3 -m py_compile` and `bash tests/test-routine-selectors.sh` (296 passed); no real issue was mutated.
+- Residual limitation for re-review: GitHub REST does not support conditional headers on `PATCH`; a close or later-status change after the fresh GET can race with the write. The code skips closed/non-queue states observed at the GET and the docs state the residual risk.
+- Pending: coordinator re-review and explicit clearance before quality receipt, classification, full suite, E2E evidence or PR.

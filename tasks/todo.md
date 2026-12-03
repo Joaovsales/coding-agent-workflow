@@ -3396,9 +3396,14 @@ Step ledger (routine `simplify`):
 ### Slice 1/1 — GitHub claim write
 - [x] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
 
-> Handover: landed 99bd798..608efe7 — `claim` preserves the configured label policy and writes/repairs native GitHub `In progress` status without downgrading later status; only a validated matching GitHub Actions run URL creates one marked comment; fake-CLI regression passed 269 assertions; API v2026-03-10 issue statuses remain public preview.
+> Handover: revised e005ac4..71f45a1 — unsupported/null preview status is a successful skip; closed issues and wrong-routine retries do not write; unapproved idempotent retry remains a successful no-op; attribution requires a matching GitHub.com run, complete comments and authenticated author; fake-CLI regression passed 296 assertions. The GET-to-PATCH status race remains because GitHub documents no conditional unsafe-method requests.
 
 ## Session Summary — [2026-12-03] [99bd798..608efe7]
 - Completed: GitHub claim status synchronization, retry/partial-failure handling and Actions run comments; focused fake-CLI regression (269 assertions).
 - Pending: independent coordinator review, full suite and upstream PR checks.
 - Carry-forward: native issue status is a public preview and is verified from the API response.
+
+## Session Summary — [2026-12-03] [e005ac4..71f45a1]
+- Completed: addressed Claude Opus 5.5 and Sol 6.2 review findings; fake-CLI regression (296 assertions), Python compilation, slice validation/readiness and diff check passed.
+- Pending: independent re-review and explicit review clearance; quality receipt, classification, full suite, E2E evidence and PR remain gated on clearance.
+- Carry-forward: GitHub's REST API does not support conditional headers on PATCH; the fresh GET narrows, but cannot eliminate, a concurrent close/status-change race.
