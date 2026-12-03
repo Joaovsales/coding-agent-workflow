@@ -596,6 +596,28 @@ run_claim() {
       "$PY" "$CLI" claim "$ref" --repo "$d" "$@" 2>&1 )
 }
 
+# Local claims share the CLI and approval path but must never enter GitHub
+# follow-ups, even when the process has a valid-looking Actions environment.
+F_LOCAL_CLAIM="$(gh_project)"
+fixture_copy task-registry/task-tracking-local.md "$F_LOCAL_CLAIM/docs/task-tracking.md"
+: > "$F_LOCAL_CLAIM/gh.log"
+mkdir -p "$F_LOCAL_CLAIM/tasks/details"
+cat > "$F_LOCAL_CLAIM/tasks/details/42.md" <<'EOF'
+# Local crash
+
+- labels: bug
+EOF
+local_claim="$(cd "$F_LOCAL_CLAIM" && PATH="$F_LOCAL_CLAIM/bin:$PATH" \
+  GH_MOCK_DIR="$F_LOCAL_CLAIM/ghdata" GH_MOCK_LOG="$F_LOCAL_CLAIM/gh.log" \
+  GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12340 \
+  "$PY" "$CLI" claim 42 --repo "$F_LOCAL_CLAIM" --routine fix --apply --approve 2>&1)"; local_claim_code=$?
+assert_eq "0" "$local_claim_code" "claim: an applied local-provider claim succeeds with valid Actions context"
+assert_file_contains "$F_LOCAL_CLAIM/tasks/details/42.md" "in-progress" \
+  "claim: the local provider writes its configured claim label"
+assert_eq "" "$(cat "$F_LOCAL_CLAIM/gh.log")" \
+  "claim: a local-provider claim makes no GitHub API calls"
+
 F_CLAIM="$(gh_project)"
 write_config "$F_CLAIM" <<'EOF'
 EOF
@@ -806,6 +828,8 @@ commented="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GI
 assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
 assert_file_contains "$F_URL/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
   "claim: a valid Actions run URL is posted as one concise comment"
+assert_file_contains "$F_URL/gh.log" '--hostname github.com' \
+  "claim: attribution reads, identity lookup and comment write bind to the verified provider host"
 again_comment="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; again_comment_code=$?
 assert_eq "0" "$again_comment_code" "claim: Actions comment retry succeeds"
 assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
@@ -852,6 +876,56 @@ foreign_claim="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-rep
 assert_eq "0" "$foreign_code" "claim: foreign Actions origin does not fail the claim"
 assert_not_contains "$(cat "$F_FOREIGN/gh.log")" "comments" \
   "claim: a foreign HTTPS origin never becomes a comment URL"
+
+F_GHES_ONLY="$(gh_project)"
+write_config "$F_GHES_ONLY" <<'EOF'
+EOF
+write_labels "$F_GHES_ONLY" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_GHES_ONLY/ghdata/issues.json"
+python3 - "$F_GHES_ONLY/ghdata/issues.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+issues = json.load(open(path, encoding="utf-8"))
+issues[0]["html_url"] = "https://ghe.example/fixture-owner/fixture-repo/issues/42"
+json.dump(issues, open(path, "w", encoding="utf-8"))
+PY
+printf '{"number":42,"title":"Crash","state":"open","html_url":"https://ghe.example/fixture-owner/fixture-repo/issues/42","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_GHES_ONLY/ghdata/issue-42.json"
+ghes_claim="$( (unset GH_HOST; GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=34569 \
+  run_claim "$F_GHES_ONLY" 42 --routine fix --apply --approve) )"; ghes_code=$?
+assert_eq "0" "$ghes_code" "claim: a GitHub.com Actions context on an Enterprise provider still claims successfully"
+assert_not_contains "$(cat "$F_GHES_ONLY/gh.log")" "comments" \
+  "claim: with GH_HOST unset and a sole GHES target, attribution skips instead of assuming github.com"
+assert_not_contains "$(cat "$F_GHES_ONLY/gh.log")" "--hostname github.com" \
+  "claim: an Enterprise provider never receives explicitly GitHub.com-bound attribution calls"
+
+F_MISMATCHED_REPOSITORY="$(gh_project)"
+write_config "$F_MISMATCHED_REPOSITORY" <<'EOF'
+EOF
+write_labels "$F_MISMATCHED_REPOSITORY" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_MISMATCHED_REPOSITORY/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_MISMATCHED_REPOSITORY/ghdata/issue-42.json"
+mismatched_repo="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=other-owner/other-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=34570 run_claim "$F_MISMATCHED_REPOSITORY" 42 --routine fix --apply --approve)"; mismatch_code=$?
+assert_eq "0" "$mismatch_code" "claim: a mismatched Actions repository does not fail the claim"
+assert_not_contains "$(cat "$F_MISMATCHED_REPOSITORY/gh.log")" "comments" \
+  "claim: a mismatched Actions repository never triggers attribution"
+
+F_LABEL_FAILURE="$(gh_project)"
+write_config "$F_LABEL_FAILURE" <<'EOF'
+EOF
+set_claim_status_mirror "$F_LABEL_FAILURE" true
+cp "$F_CLAIM/ghdata/issues.json" "$F_LABEL_FAILURE/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_LABEL_FAILURE/ghdata/issue-42.json"
+label_failure="$(GH_MOCK_FAIL_ROUTE=issues/42/labels GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo \
+  GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=34571 run_claim "$F_LABEL_FAILURE" 42 --routine fix --apply --approve)"; label_failure_code=$?
+assert_eq "1" "$label_failure_code" "claim: a failed label write fails the claim"
+assert_not_contains "$(cat "$F_LABEL_FAILURE/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
+  "claim: a failed label write skips native status reads and writes"
+assert_not_contains "$(cat "$F_LABEL_FAILURE/gh.log")" "comments" \
+  "claim: a failed label write skips optional attribution"
 
 F_NONCANONICAL_SERVER="$(gh_project)"
 write_config "$F_NONCANONICAL_SERVER" <<'EOF'

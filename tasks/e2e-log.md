@@ -2148,3 +2148,14 @@ Negative: off never sends native issue-status requests.
 Result: PASS — fake-CLI contract.
 
 Live GitHub limitation: authorization and server-side concurrent API behavior were not driven. No isolated authorized facility was provided, and genuine issue mutation is forbidden; fake-CLI evidence proves the real command's request and response handling only.
+
+## CLI Walkthrough — GitHub claim status receipt follow-up — 2026-12-03
+Spec: `specs/github-claim-status.md`
+Code base: `37fb84e78b1bd14e613ffe504b59db9664779c5c` plus the receipt corrections.
+Surface: actual `task-registry claim` CLI against isolated fake `gh` and local-provider fixtures; no genuine GitHub issue changed.
+Evidence command: `bash tests/test-routine-selectors.sh` — 335 passed, 0 failed, 0 xfail, 0 skipped.
+
+Journey: verified comment-history reads, authenticated-user lookup and comment POST all include the explicitly verified `github.com` host. Executed an applied local-provider claim with valid Actions variables; it wrote only the local claim label. Injected a failed GitHub label write and verified it was followed by neither native status nor attribution calls. Supplied a well-formed but mismatched `GITHUB_REPOSITORY` and verified attribution was skipped while the claim succeeded.
+
+Negative host case: unset `GH_HOST` with an issue URL targeting a sole configured GHES host; the canonical GitHub.com Actions context produced no attribution request and no request explicitly bound to GitHub.com. The API token identity limitation and concurrent status/comment races remain documented; no live authorization or concurrency claim is made.
+Result: PASS for the fake-CLI regressions; pending fresh nonce-bound receipt review and full suite.

@@ -381,7 +381,16 @@ class GitHubProvider(TrackerProvider):
             return "attribution skipped (issue reference unavailable)"
         number = self._number(task.external)
         try:
-            comments, complete = self._paged(f"issues/{number}/comments", 300)
+            target = urllib.parse.urlsplit(task.external.url)
+        except ValueError:
+            return "attribution skipped (provider host or repository could not be verified)"
+        if (target.scheme != "https" or target.netloc.casefold() != "github.com"
+                or target.path.rstrip("/").casefold()
+                != f"/{self._repo()}/issues/{number}".casefold()):
+            return "attribution skipped (provider host or repository could not be verified)"
+        hostname = "github.com"
+        try:
+            comments, complete = self._paged(f"issues/{number}/comments", 300, hostname=hostname)
         except ProviderError as exc:
             return f"attribution skipped (comment history unavailable: {_unprefixed(exc)})"
         if not complete:
@@ -394,7 +403,7 @@ class GitHubProvider(TrackerProvider):
         ):
             return "attribution skipped (comment authorship could not be verified)"
         try:
-            identity = self._json(["gh", "api", "user"])
+            identity = self._json(["gh", "api", "--hostname", hostname, "user"])
             login = identity.get("login") or ""
         except ProviderError as exc:
             return f"attribution skipped (authenticated author unavailable: {_unprefixed(exc)})"
@@ -414,7 +423,7 @@ class GitHubProvider(TrackerProvider):
             self.gate.authorize(f"comment on issue #{number} for claim", self.name)
             self._write("POST", self._path("issues", number, "comments"), {
                 "body": f"{marker}\nClaimed task {task.id}: {run_url}"
-            })
+            }, hostname=hostname)
         except ProviderError as exc:
             return f"attribution failed ({_unprefixed(exc)})"
         return "comment added"
@@ -652,7 +661,7 @@ class GitHubProvider(TrackerProvider):
         """A REST path under this repository: `repos/<owner>/<name>/<parts...>`."""
         return "/".join(["repos", self._repo(), *parts])
 
-    def _paged(self, route: str, cap: int, *params: str) -> Tuple[List[Dict], bool]:
+    def _paged(self, route: str, cap: int, *params: str, hostname: Optional[str] = None) -> Tuple[List[Dict], bool]:
         """A REST list read `PAGE_SIZE` at a time, and whether it was complete.
 
         Paging stops at the first short page or at `cap` entries. Reaching the
@@ -662,17 +671,26 @@ class GitHubProvider(TrackerProvider):
         entries: List[Dict] = []
         for page in range(1, cap // PAGE_SIZE + 1):
             query = "&".join([*params, f"per_page={PAGE_SIZE}", f"page={page}"])
-            batch = self._json(["gh", "api", self._path(f"{route}?{query}")])
+            command = ["gh", "api"]
+            if hostname:
+                command.extend(("--hostname", hostname))
+            command.append(self._path(f"{route}?{query}"))
+            batch = self._json(command)
             entries.extend(batch)
             if len(batch) < PAGE_SIZE:
                 return entries, True
         return entries, False
 
-    def _write(self, method: str, path: str, payload: Dict, headers: Sequence[str] = ()):
+    def _write(
+        self, method: str, path: str, payload: Dict, headers: Sequence[str] = (),
+        hostname: Optional[str] = None,
+    ):
         """One REST write. The JSON payload travels on stdin through `--input -`,
         never as `-f` fields: argv is capped near 32K on Windows and issue
         bodies reach 64K, and `labels` is a list."""
         command = ["gh", "api", "--method", method, path, "--input", "-"]
+        if hostname:
+            command.extend(("--hostname", hostname))
         for header in headers:
             command.extend(("--header", header))
         return self._json(command, input=json.dumps(payload))

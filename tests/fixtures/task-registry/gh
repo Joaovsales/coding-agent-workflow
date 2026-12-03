@@ -90,6 +90,8 @@ while [ "$#" -gt 0 ]; do
       body="$(cat)"; shift 2 ;;
     --header|-H)
       shift 2 ;;
+    --hostname)
+      shift 2 ;;
     -f|-F|--field|--raw-field)
       echo "gh mock: $1 is refused -- payloads travel on stdin through --input -" >&2
       exit 1 ;;
@@ -254,6 +256,7 @@ if method == "GET":
         if single:
             if close_on_status_read:
                 single = {**single, "state": "closed"}
+            single.setdefault("html_url", issue_url(number))
             answer(single)
         # One issue is visible through both reads upstream, so a fixture that
         # declared it in issues.json has declared it for the single read too.

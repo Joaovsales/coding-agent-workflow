@@ -58,10 +58,13 @@ review` and later states, and leave closed issues unchanged. This status switch
 does not control optional run attribution: a matching GitHub Actions run can
 still be linked in a comment when the complete comment history and authenticated
 author can be verified and the Actions context contains the exact canonical
-`GITHUB_SERVER_URL=https://github.com` plus an ASCII decimal run ID; otherwise
-attribution is skipped with a warning. Serial retries deduplicate by run and
-author, but concurrent invocations can both read before either posts and create
-duplicate comments. A fresh status read that finds
+`GITHUB_SERVER_URL=https://github.com` plus an ASCII decimal run ID. Malformed
+or mismatched Actions context is skipped silently; once the context is valid,
+unavailable or incomplete comment history and unverified authenticated
+identity skip attribution with a warning. Attribution is sent explicitly to the
+verified provider host from the loaded issue URL. Serial retries deduplicate by
+run and author, but concurrent invocations can both read before either posts
+and create duplicate comments. A fresh status read that finds
 the issue closed suppresses attribution; a status API error does not. Local
 providers and dry runs do not write to GitHub.
 
