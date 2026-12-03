@@ -758,6 +758,40 @@ assert_contains "$retried" "run comment already present" "claim: repair retry de
 assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_PARTIAL/ghdata/comments-42.json")" \
   "claim: attribution remains singular after status repair"
 
+F_STATUS_READ_FAILURE="$(gh_project)"
+write_config "$F_STATUS_READ_FAILURE" <<'EOF'
+EOF
+set_claim_status_mirror "$F_STATUS_READ_FAILURE" true
+write_labels "$F_STATUS_READ_FAILURE" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_STATUS_READ_FAILURE/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_STATUS_READ_FAILURE/ghdata/issue-42.json"
+read_failure="$(GH_MOCK_FAIL_STATUS_READ=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12347 run_claim "$F_STATUS_READ_FAILURE" 42 --routine fix --apply --approve)"; read_failure_code=$?
+assert_eq "1" "$read_failure_code" "claim: failed status GET remains a partial failure"
+assert_contains "$read_failure" "label write succeeded" "claim: status GET failure reports the successful claim label"
+assert_contains "$read_failure" "comment added" "claim: status GET failure does not block eligible attribution"
+assert_file_contains "$F_STATUS_READ_FAILURE/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
+  "claim: status GET failure retains the successful configured label"
+assert_file_contains "$F_STATUS_READ_FAILURE/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: eligible attribution is attempted after status GET failure"
+
+F_CLOSED_DURING_STATUS_READ="$(gh_project)"
+write_config "$F_CLOSED_DURING_STATUS_READ" <<'EOF'
+EOF
+set_claim_status_mirror "$F_CLOSED_DURING_STATUS_READ" true
+write_labels "$F_CLOSED_DURING_STATUS_READ" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_CLOSED_DURING_STATUS_READ/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_CLOSED_DURING_STATUS_READ/ghdata/issue-42.json"
+closed_during_claim="$(GH_MOCK_CLOSE_ON_STATUS_READ=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12348 run_claim "$F_CLOSED_DURING_STATUS_READ" 42 --routine fix --apply --approve)"; closed_during_code=$?
+assert_eq "0" "$closed_during_code" "claim: a fresh closed status read does not fail the durable label claim"
+assert_contains "$closed_during_claim" "native status skipped (issue is not open)" \
+  "claim: status synchronization observes the issue closing after the initial read"
+assert_contains "$closed_during_claim" "attribution skipped (issue is closed)" \
+  "claim: a freshly closed issue suppresses the optional attribution attempt"
+assert_not_contains "$(cat "$F_CLOSED_DURING_STATUS_READ/gh.log")" "comments" \
+  "claim: closed-state protection stops before comment-history reads and writes"
+
 # Only a validated Actions context produces a shareable comment; the marker makes
 # a repeated claim idempotent at the comment boundary too.
 F_URL="$(gh_project)"
@@ -778,6 +812,11 @@ assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[
   "claim: retry does not duplicate its marked comment"
 assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
   "claim: comment uses the supplied matching Actions URL"
+another_run="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12346 run_claim "$F_URL" 42 --routine fix --apply --approve)"; another_run_code=$?
+assert_eq "0" "$another_run_code" "claim: a different Actions run can add its own attribution"
+assert_contains "$another_run" "comment added" "claim: run-scoped dedupe permits a new run by the same author"
+assert_eq "2" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$F_URL/ghdata/comments-42.json")" \
+  "claim: the same author produces one marker per Actions run"
 assert_not_contains "$(cat "$F_URL/gh.log")" 'X-GitHub-Api-Version: 2026-03-10' \
   "claim: explicit mirror off makes no native issue-status API reads"
 assert_not_contains "$(cat "$F_URL/gh.log")" '"status": "In progress"' \
@@ -813,6 +852,30 @@ foreign_claim="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-rep
 assert_eq "0" "$foreign_code" "claim: foreign Actions origin does not fail the claim"
 assert_not_contains "$(cat "$F_FOREIGN/gh.log")" "comments" \
   "claim: a foreign HTTPS origin never becomes a comment URL"
+
+F_NONCANONICAL_SERVER="$(gh_project)"
+write_config "$F_NONCANONICAL_SERVER" <<'EOF'
+EOF
+write_labels "$F_NONCANONICAL_SERVER" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_NONCANONICAL_SERVER/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_NONCANONICAL_SERVER/ghdata/issue-42.json"
+tabbed_server="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=$'https://git\thub.com' GITHUB_RUN_ID=34568 run_claim "$F_NONCANONICAL_SERVER" 42 --routine fix --apply --approve)"; tabbed_server_code=$?
+assert_eq "0" "$tabbed_server_code" "claim: a noncanonical GitHub server URL does not fail the claim"
+assert_not_contains "$(cat "$F_NONCANONICAL_SERVER/gh.log")" "comments" \
+  "claim: tabs inside a server URL are rejected before attribution reads"
+
+F_UNICODE_RUN="$(gh_project)"
+write_config "$F_UNICODE_RUN" <<'EOF'
+EOF
+write_labels "$F_UNICODE_RUN" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_UNICODE_RUN/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_UNICODE_RUN/ghdata/issue-42.json"
+unicode_run="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=$'١٢٣' run_claim "$F_UNICODE_RUN" 42 --routine fix --apply --approve)"; unicode_run_code=$?
+assert_eq "0" "$unicode_run_code" "claim: non-ASCII run digits do not fail the claim"
+assert_not_contains "$(cat "$F_UNICODE_RUN/gh.log")" "comments" \
+  "claim: Unicode decimal digits are rejected as run IDs before attribution reads"
 
 F_COMMENT_READ="$(gh_project)"
 write_config "$F_COMMENT_READ" <<'EOF'

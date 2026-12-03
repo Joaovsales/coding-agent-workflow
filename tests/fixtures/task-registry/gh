@@ -43,6 +43,8 @@
 #                       writes alone exit 1, so a test can fail the second call
 #                       of a two-call write and leave the first one standing
 #   GH_MOCK_FAIL_STATUS fail only native issue status writes
+#   GH_MOCK_FAIL_STATUS_READ fail only native issue status reads
+#   GH_MOCK_CLOSE_ON_STATUS_READ return the issue closed only for a native status read
 #   GH_MOCK_STATUS_UNAVAILABLE  successful status PATCH is ignored and returns status:null
 #   GH_MOCK_FAIL_COMMENT_READS fail only issue-comment history reads
 #   GH_MOCK_NO_USER            fail the authenticated-user identity lookup
@@ -244,13 +246,21 @@ if method == "GET":
     found = re.fullmatch(r"issues/(\d+)", route)
     if found:
         number = found.group(1)
+        status_read = "X-GitHub-Api-Version: 2026-03-10" in os.environ.get("GH_MOCK_ARGV", "")
+        if status_read and os.environ.get("GH_MOCK_FAIL_STATUS_READ"):
+            fail(502, "Native issue status unavailable")
+        close_on_status_read = status_read and os.environ.get("GH_MOCK_CLOSE_ON_STATUS_READ")
         single = load(f"issue-{number}.json", default={})
         if single:
+            if close_on_status_read:
+                single = {**single, "state": "closed"}
             answer(single)
         # One issue is visible through both reads upstream, so a fixture that
         # declared it in issues.json has declared it for the single read too.
         for entry in load("issues.json", default=[]):
             if str(entry.get("number")) == number:
+                if close_on_status_read:
+                    entry = {**entry, "state": "closed"}
                 answer(entry)
         fail(404, "Not Found")
     found = re.fullmatch(r"issues/(\d+)/timeline", route)

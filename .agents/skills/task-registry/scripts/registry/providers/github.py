@@ -335,8 +335,8 @@ class GitHubProvider(TrackerProvider):
             return
         self._add_issue_labels(self._number(task.external), additions)
 
-    def sync_claim_status(self, task: Task) -> str:
-        """Best-effort native status synchronization after the durable label write."""
+    def sync_claim_status(self, task: Task) -> Tuple[str, bool]:
+        """Return status outcome and whether the fresh issue read found it closed."""
         if task.external is None:
             raise ProviderError(f"github: cannot update status for {task.id} — no issue reference")
         number = self._number(task.external)
@@ -344,8 +344,9 @@ class GitHubProvider(TrackerProvider):
         current = self._json([
             "gh", "api", "--header", version_header, self._path("issues", number)
         ])
-        if (current.get("state") or "").casefold() != "open":
-            return "native status skipped (issue is not open)"
+        state = (current.get("state") or "").casefold()
+        if state != "open":
+            return "native status skipped (issue is not open)", state == "closed"
 
         status_value = current.get("status") or {}
         status = status_value.get("name", "") if isinstance(status_value, dict) else str(status_value)
@@ -372,7 +373,7 @@ class GitHubProvider(TrackerProvider):
         else:
             result = f"status preserved ({status})"
 
-        return result
+        return result, False
 
     def add_claim_attribution(self, task: Task, run_url: str) -> str:
         """Add one authenticated, run-scoped Actions link without reading issue status."""

@@ -26,7 +26,6 @@ import os
 import re
 import sys
 import traceback
-import urllib.parse
 from typing import Optional
 
 # Set before the package is imported, and deliberately: this package lives inside
@@ -706,13 +705,18 @@ def _claim_github_followups(registry, task, run_url: Optional[str]):
     """Apply enabled status mirroring and independent optional run attribution."""
     outcomes = []
     status_error = None
+    issue_closed = False
     if registry.config.mirror_claim_status:
         try:
-            outcomes.append(registry.provider.sync_claim_status(task))
+            status_outcome, issue_closed = registry.provider.sync_claim_status(task)
+            outcomes.append(status_outcome)
         except ProviderError as exc:
             status_error = str(exc)
     if run_url:
-        outcomes.append(registry.provider.add_claim_attribution(task, run_url))
+        if issue_closed:
+            outcomes.append("attribution skipped (issue is closed)")
+        else:
+            outcomes.append(registry.provider.add_claim_attribution(task, run_url))
     return outcomes, status_error
 
 
@@ -727,19 +731,14 @@ def _claim_run_url(registry: Registry) -> Optional[str]:
             or repository.casefold() != configured_repository.casefold()):
         return None
     run_id = os.environ.get("GITHUB_RUN_ID", "")
-    if not run_id.isdigit():
+    if not re.fullmatch(r"[0-9]+", run_id):
         return None
-    try:
-        server = urllib.parse.urlsplit(os.environ.get("GITHUB_SERVER_URL", ""))
-        server.port  # force malformed port validation before using netloc in a URL
-    except ValueError:
+    if os.environ.get("GITHUB_SERVER_URL", "") != "https://github.com":
         return None
     gh_host = os.environ.get("GH_HOST", "github.com").casefold()
-    if (server.scheme != "https" or server.hostname != "github.com"
-            or server.netloc.casefold() != "github.com" or gh_host != "github.com"
-            or server.username or server.password or server.path or server.query or server.fragment):
+    if gh_host != "github.com":
         return None
-    return f"{server.scheme}://{server.netloc}/{repository}/actions/runs/{run_id}"
+    return f"https://github.com/{repository}/actions/runs/{run_id}"
 
 
 def _producer_refusal(routine: str, command: str) -> str:

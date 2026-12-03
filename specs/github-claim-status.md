@@ -13,13 +13,13 @@ implementation_paths:
 
 ## Summary
 
-A successful GitHub issue claim keeps the configured claim label and also sets the issue's native status to `In progress` when GitHub supports issue statuses for that repository. Claim retries repair a missing native status without overwriting `In review` or later statuses. Local providers and dry runs perform no writes.
+A successful GitHub issue claim keeps the configured claim label. Native issue status mirroring is opt-in per repository; when enabled and supported, the claim sets the status to `In progress`. Claim retries repair a missing native status without overwriting `In review` or later statuses. Local providers and dry runs perform no writes.
 
 ## Behavior
 
 GitHub claim eligibility, label choice and approval remain unchanged. Native status mirroring is opt-in through `[routines] mirror_claim_status = true`; absent or false settings make no status-mirroring reads or writes. When enabled, a successful claim requests native `In progress` only when a fresh read finds the issue open and its status unset, `Backlog`, or `Todo`. A 200 response with a null status is a non-fatal unsupported-preview skip; a failed write reports that the label succeeded and leaves status repair available. Existing `In review` and later statuses are preserved.
 
-An already-claimed retry verifies routine ownership independently of the claim label. Without approval, it remains a successful no-op and explains that repair requires `--approve`. A closed issue is never newly claimed or status-mirrored. When GitHub Actions provides a matching GitHub.com repository and run context, a concise claim comment links to that run independently of the status mirror; deduplication is scoped to the run and authenticated GitHub user. If comment history is truncated or the authenticated author cannot be verified, attribution is skipped with a warning and the claim succeeds.
+An already-claimed retry verifies routine ownership independently of the claim label. Without approval, it remains a successful no-op and explains that repair requires `--approve`. A closed issue is never newly claimed, status-mirrored, or attributed when the fresh status read finds it closed. When GitHub Actions provides a matching `GITHUB_REPOSITORY`, canonical `GITHUB_SERVER_URL=https://github.com`, ASCII decimal run ID, and `GH_HOST=github.com`, a concise claim comment links to that run independently of status API failures; serial retries deduplicate by run and authenticated GitHub user. Concurrent invocations of the same run may both read history before either posts and create duplicate comments; no lock or external coordination is used. If comment history is truncated or the authenticated author cannot be verified, attribution is skipped with a warning and the claim succeeds.
 
 ## Inputs
 
@@ -32,14 +32,15 @@ The existing claim result always reports the configured label write. Native stat
 ## Edge Cases
 
 - An issue already in `In review`, `Done`, or another status beyond `Backlog`/`Todo` keeps that status.
-- A successful label write followed by status failure is reported as partial success; retry can set status without duplicating the label.
+- A successful label write followed by a status read or write failure is reported as partial success; an eligible Actions attribution is still attempted, and retry can set status without duplicating the label or run comment.
 - A status failure does not suppress independently eligible run attribution; repairing status on retry does not duplicate its comment.
 - A status update ignored by a repository outside the preview is a non-fatal unsupported-status skip; an HTTP error remains a partial failure repairable by retry.
-- A closed issue is refused before a fresh label write and is skipped before any status or attribution write.
+- An issue found closed during the initial read is refused before a fresh label write. If the fresh status read finds it closed after the initial claim read, status and attribution writes are skipped; a status API error does not suppress otherwise eligible attribution.
 - An absent or false `mirror_claim_status` setting skips all status-mirror reads and writes while leaving claim labels and optional attribution unchanged.
 - A comment lookup over its safe page cap or without authenticated-user identity skips the optional comment without failing the claim.
 - A failed label write does not attempt status or comment writes.
-- Missing, malformed, or mismatched runtime URL inputs produce no comment.
+- Missing, malformed, or mismatched runtime URL inputs produce no comment; only the exact canonical GitHub.com server URL and ASCII decimal run IDs are accepted.
+- Serial retries deduplicate comments by run and authenticated author; concurrent invocations can race between history lookup and comment creation and may duplicate a comment.
 - Local providers and dry runs make no GitHub writes.
 
 ## Decisions
@@ -57,20 +58,21 @@ The existing claim result always reports the configured label write. Native stat
 
 | ID | Risk | Likelihood | Impact | Mitigation | Slice |
 |---|---|---|---|---|---|
-| R1 | A concurrent close or later-status change lands after the fresh GET but before `PATCH`. | L | M | Skip already-closed/non-queue states and document that GitHub REST does not support conditional PATCH; return this limit for critic judgment. | 1 |
+| R1 | A concurrent close or later-status change lands after the fresh GET but before `PATCH`. | L | M | Skip already-closed/non-queue states and report that GitHub REST does not support conditional PATCH. | 1 |
 | R2 | An Actions `GITHUB_TOKEN` may not be authorized for `GET /user`, preventing verification of the authenticated comment author. | M | L | Skip optional attribution with a warning while allowing the claim; track a follow-up to assess a trustworthy Actions identity path. | 1 |
+| R3 | Concurrent invocations for the same Actions run can both read comment history before either posts. | M | L | Keep serial retry dedupe; document that the API flow is not atomic and does not prevent concurrent duplicate comments. | 1 |
 
 ## Acceptance Criteria
 
 - AC1: A new eligible GitHub claim always writes the configured label; it requests native `In progress` only when `mirror_claim_status` is true.
 - AC2: Existing `In review` and later statuses are not reset, including on an idempotent retry.
-- AC3: A failed status write after a successful label write reports partial success; retry can repair status.
-- AC4: A valid matching Actions run URL creates one concise comment and retries do not duplicate it; private or malformed runtime values create no comment.
+- AC3: A failed status read or write after a successful label write reports partial success; eligible attribution is still attempted and retry can repair status.
+- AC4: A valid matching Actions run URL with canonical GitHub.com server and ASCII decimal run ID creates one concise comment; serial retries do not duplicate it; private or malformed runtime values create no comment.
 - AC5: Dry runs and local-provider claims perform no GitHub writes, and existing eligibility and approval gates remain intact.
 - AC6: Focused fake-CLI regression evidence exercises the actual CLI without mutating a real issue.
 - AC7: Unsupported status responses are non-fatal; status request failures preserve the successful label, report partial failure, and do not block eligible attribution or retry repair.
-- AC8: Closed issues and retries owned by another routine trigger no status or attribution writes; an unapproved already-claimed retry remains a successful no-op.
-- AC9: Comment dedupe is run-scoped and authenticated-author-scoped; truncated history and foreign HTTPS origins skip attribution without failing the claim.
+- AC8: Closed issues and retries owned by another routine trigger no status or attribution writes; a fresh status read that finds a closed issue skips attribution; an unapproved already-claimed retry remains a successful no-op.
+- AC9: Serial comment dedupe is run-scoped and authenticated-author-scoped; another run by the same author may comment; truncated history and foreign HTTPS origins skip attribution without failing the claim. Concurrent invocations may race and duplicate a comment as documented in Risks.
 - AC10: Missing and explicit false settings cause no native status-mirror API reads or writes; run attribution remains separately available; explicit true retains guarded mirroring behavior.
 
 ## Implementation Paths

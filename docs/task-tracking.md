@@ -56,9 +56,14 @@ GitHub's issue-status preview. A 200 response with a null status is a non-fatal
 unsupported-preview skip. Retries repair queue or missing status, preserve `In
 review` and later states, and leave closed issues unchanged. This status switch
 does not control optional run attribution: a matching GitHub Actions run can
-still be linked in one deduplicated comment when the complete comment history
-and authenticated author can be verified; otherwise attribution is skipped
-with a warning. Local providers and dry runs do not write to GitHub.
+still be linked in a comment when the complete comment history and authenticated
+author can be verified and the Actions context contains the exact canonical
+`GITHUB_SERVER_URL=https://github.com` plus an ASCII decimal run ID; otherwise
+attribution is skipped with a warning. Serial retries deduplicate by run and
+author, but concurrent invocations can both read before either posts and create
+duplicate comments. A fresh status read that finds
+the issue closed suppresses attribution; a status API error does not. Local
+providers and dry runs do not write to GitHub.
 
 Status reads and writes use REST API version `2026-03-10`; GitHub documents issue
 statuses as a public preview. The API does not support conditional headers on
