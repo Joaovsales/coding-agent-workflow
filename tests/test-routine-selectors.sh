@@ -583,7 +583,7 @@ cat > "$F_CLAIM/ghdata/issues.json" <<'EOF'
   "created_at":"2026-08-01T00:00:00Z","updated_at":"2026-08-01T00:00:00Z","body":""}
 ]
 EOF
-printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}\n' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}\n' \
   > "$F_CLAIM/ghdata/issue-42.json"
 
 prod_claim_out="$(run_claim "$F_CLAIM" 42 --routine architect --apply --approve)"; prod_claim_code=$?
@@ -622,6 +622,11 @@ assert_file_contains "$F_CLAIM/gh.log" '"status": "In progress"' \
   "claim: a GitHub issue is moved to the native In progress status"
 assert_file_contains "$F_CLAIM/gh.log" 'X-GitHub-Api-Version: 2026-03-10' \
   "claim: native issue status uses the documented current API version"
+status_patch_line="$(grep -n '"status": "In progress"' "$F_CLAIM/gh.log" | cut -d: -f1)"
+status_read_line=$((status_patch_line - 1))
+status_read="$(sed -n "${status_read_line}p" "$F_CLAIM/gh.log")"
+assert_contains "$status_read" 'repos/fixture-owner/fixture-repo/issues/42' \
+  "claim: issue state and status are re-read immediately before native status PATCH"
 assert_contains "$claim_out" "status set to In progress" \
   "claim: reports the confirmed native issue status"
 
@@ -636,7 +641,7 @@ cat > "$F_CLAIM/ghdata/issues.json" <<'EOF'
   "created_at":"2026-08-01T00:00:00Z","updated_at":"2026-08-01T00:00:00Z","body":""}
 ]
 EOF
-printf '{"number":42,"title":"Crash","body":"","status":"In review","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","status":{"id":8,"name":"In review","category":"started"},"labels":[{"name":"bug"},{"name":"in-progress"}]}' \
   > "$F_CLAIM/ghdata/issue-42.json"
 : > "$F_CLAIM/gh.log"
 claim_again="$(run_claim "$F_CLAIM" 42 --routine fix --apply --approve)"; again_code=$?
@@ -646,13 +651,18 @@ assert_contains "$claim_again" "status preserved (In review)" \
   "claim: a retry does not move an issue out of review"
 assert_not_contains "$(cat "$F_CLAIM/gh.log")" '"status": "In progress"' \
   "claim: the retry does not reset a later native status"
+owner_retry="$(run_claim "$F_CLAIM" 42 --routine plan --apply --approve)"; owner_retry_code=$?
+assert_eq "1" "$owner_retry_code" "claim: wrong-routine retry is refused before repair"
+assert_contains "$owner_retry" "belongs to fix" "claim: retry ownership is checked without the claim label"
+assert_not_contains "$(cat "$F_CLAIM/gh.log")" "--method" \
+  "claim: wrong-routine retry performs no tracker writes"
 
 F_REVIEW="$(gh_project)"
 write_config "$F_REVIEW" <<'EOF'
 EOF
 write_labels "$F_REVIEW" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_CLAIM/ghdata/issues.json" "$F_REVIEW/ghdata/issues.json"
-printf '{"number":42,"title":"Crash","body":"","status":"In review","labels":[{"name":"bug"}]}' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","status":{"id":8,"name":"In review","category":"started"},"labels":[{"name":"bug"}]}' \
   > "$F_REVIEW/ghdata/issue-42.json"
 review_claim="$(run_claim "$F_REVIEW" 42 --routine fix --apply --approve)"; review_code=$?
 assert_eq "0" "$review_code" "claim: a fresh claim can add its label to an issue in review"
@@ -661,6 +671,37 @@ assert_contains "$review_claim" "status preserved (In review)" \
 assert_not_contains "$(cat "$F_REVIEW/gh.log")" '"status": "In progress"' \
   "claim: a fresh claim does not reset an issue already in review"
 
+F_UNAPPROVED="$(gh_project)"
+write_config "$F_UNAPPROVED" <<'EOF'
+EOF
+sed -i.bak 's/require_write_approval = false/require_write_approval = true/' "$F_UNAPPROVED/docs/task-tracking.md"
+rm -f "$F_UNAPPROVED/docs/task-tracking.md.bak"
+write_labels "$F_UNAPPROVED" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_CLAIM/ghdata/issues.json" "$F_UNAPPROVED/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+  > "$F_UNAPPROVED/ghdata/issue-42.json"
+unapproved_retry="$(run_claim "$F_UNAPPROVED" 42 --routine fix --apply)"; unapproved_code=$?
+assert_eq "0" "$unapproved_code" "claim: unapproved idempotent retry remains a successful no-op"
+assert_contains "$unapproved_retry" "repair requires --approve" \
+  "claim: an unapproved repair is explained without failing the existing claim"
+assert_not_contains "$(cat "$F_UNAPPROVED/gh.log")" "--method" \
+  "claim: an unapproved retry makes no GitHub writes"
+
+F_CLOSED="$(gh_project)"
+write_config "$F_CLOSED" <<'EOF'
+EOF
+write_labels "$F_CLOSED" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cat > "$F_CLOSED/ghdata/issues.json" <<'EOF'
+[{"number":42,"title":"Closed","state":"closed","html_url":"https://github.com/fixture-owner/fixture-repo/issues/42","labels":[{"name":"bug"}],"body":""}]
+EOF
+printf '{"number":42,"title":"Closed","state":"closed","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_CLOSED/ghdata/issue-42.json"
+closed_claim="$(run_claim "$F_CLOSED" 42 --routine fix --apply --approve)"; closed_code=$?
+assert_eq "1" "$closed_code" "claim: a closed issue cannot be newly claimed"
+assert_contains "$closed_claim" "it is closed" "claim: a closed issue is refused before mutation"
+assert_not_contains "$(cat "$F_CLOSED/gh.log")" "--method" \
+  "claim: a closed issue causes no writes that could reopen it"
+
 # The label is a successful, independent write when a preview status write fails;
 # retrying the existing claim can repair the native status later.
 F_PARTIAL="$(gh_project)"
@@ -668,14 +709,14 @@ write_config "$F_PARTIAL" <<'EOF'
 EOF
 write_labels "$F_PARTIAL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_CLAIM/ghdata/issues.json" "$F_PARTIAL/ghdata/issues.json"
-printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_PARTIAL/ghdata/issue-42.json"
 partial="$(GH_MOCK_FAIL_STATUS=1 run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; partial_code=$?
 assert_eq "1" "$partial_code" "claim: a failed native status write is a partial failure"
 assert_contains "$partial" "label write succeeded" "claim: partial failure reports the successful label write"
 assert_file_contains "$F_PARTIAL/gh.log" 'issues/42/labels --input - {"labels": ["in-progress"]}' \
   "claim: status failure does not hide the successful configured label write"
-printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"},{"name":"in-progress"}]}' \
   > "$F_PARTIAL/ghdata/issue-42.json"
 retried="$(run_claim "$F_PARTIAL" 42 --routine fix --apply --approve)"; retry_code=$?
 assert_eq "0" "$retry_code" "claim: retry repairs status after the partial failure"
@@ -689,7 +730,7 @@ write_config "$F_URL" <<'EOF'
 EOF
 write_labels "$F_URL" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_PARTIAL/ghdata/issues.json" "$F_URL/ghdata/issues.json"
-printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_URL/ghdata/issue-42.json"
 commented="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=12345 run_claim "$F_URL" 42 --routine fix --apply --approve)"; comment_code=$?
 assert_eq "0" "$comment_code" "claim: valid Actions context permits a run comment"
@@ -702,12 +743,94 @@ assert_eq "1" "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[
 assert_file_contains "$F_URL/ghdata/comments-42.json" 'https://github.com/fixture-owner/fixture-repo/actions/runs/12345' \
   "claim: comment uses the supplied matching Actions URL"
 
+F_UNSUPPORTED="$(gh_project)"
+write_config "$F_UNSUPPORTED" <<'EOF'
+EOF
+write_labels "$F_UNSUPPORTED" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_UNSUPPORTED/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_UNSUPPORTED/ghdata/issue-42.json"
+unsupported_claim="$(GH_MOCK_STATUS_UNAVAILABLE=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=23456 run_claim "$F_UNSUPPORTED" 42 --routine fix --apply --approve)"; unsupported_code=$?
+assert_eq "0" "$unsupported_code" "claim: ignored preview status is a successful claim"
+assert_contains "$unsupported_claim" "status skipped" "claim: unsupported native status is reported as a skip"
+assert_contains "$unsupported_claim" "comment added" "claim: optional attribution continues when status is unavailable"
+printf '{"number":42,"title":"Crash","state":"open","body":"","status":null,"labels":[{"name":"bug"},{"name":"in-progress"}]}' \
+  > "$F_UNSUPPORTED/ghdata/issue-42.json"
+unsupported_retry="$(GH_MOCK_STATUS_UNAVAILABLE=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=23456 run_claim "$F_UNSUPPORTED" 42 --routine fix --apply --approve)"; unsupported_retry_code=$?
+assert_eq "0" "$unsupported_retry_code" "claim: retry remains successful when status preview is ignored"
+assert_contains "$unsupported_retry" "run comment already present" "claim: unsupported-status retry still deduplicates attribution"
+
+F_FOREIGN="$(gh_project)"
+write_config "$F_FOREIGN" <<'EOF'
+EOF
+write_labels "$F_FOREIGN" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_FOREIGN/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_FOREIGN/ghdata/issue-42.json"
+foreign_claim="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://attacker.example GITHUB_RUN_ID=34567 run_claim "$F_FOREIGN" 42 --routine fix --apply --approve)"; foreign_code=$?
+assert_eq "0" "$foreign_code" "claim: foreign Actions origin does not fail the claim"
+assert_not_contains "$(cat "$F_FOREIGN/gh.log")" "comments" \
+  "claim: a foreign HTTPS origin never becomes a comment URL"
+
+F_COMMENT_READ="$(gh_project)"
+write_config "$F_COMMENT_READ" <<'EOF'
+EOF
+write_labels "$F_COMMENT_READ" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_COMMENT_READ/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_COMMENT_READ/ghdata/issue-42.json"
+comment_read_failure="$(GH_MOCK_FAIL_COMMENT_READS=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=35678 run_claim "$F_COMMENT_READ" 42 --routine fix --apply --approve)"; comment_read_code=$?
+assert_eq "0" "$comment_read_code" "claim: unavailable comment history does not fail the claim"
+assert_contains "$comment_read_failure" "attribution skipped" \
+  "claim: unavailable comment history warns and skips optional attribution"
+
+F_NO_USER="$(gh_project)"
+write_config "$F_NO_USER" <<'EOF'
+EOF
+write_labels "$F_NO_USER" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_NO_USER/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_NO_USER/ghdata/issue-42.json"
+no_user="$(GH_MOCK_NO_USER=1 GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=36789 run_claim "$F_NO_USER" 42 --routine fix --apply --approve)"; no_user_code=$?
+assert_eq "0" "$no_user_code" "claim: missing authenticated identity does not fail the claim"
+assert_contains "$no_user" "authenticated author unavailable" \
+  "claim: missing authenticated identity skips attribution with a warning"
+
+F_LONG_COMMENTS="$(gh_project)"
+write_config "$F_LONG_COMMENTS" <<'EOF'
+EOF
+write_labels "$F_LONG_COMMENTS" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_LONG_COMMENTS/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_LONG_COMMENTS/ghdata/issue-42.json"
+python3 -c 'import json,sys; json.dump([{"id":i,"body":"old comment","user":{"login":"someone"}} for i in range(300)], open(sys.argv[1],"w"))' \
+  "$F_LONG_COMMENTS/ghdata/comments-42.json"
+long_comments="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=45678 run_claim "$F_LONG_COMMENTS" 42 --routine fix --apply --approve)"; long_code=$?
+assert_eq "0" "$long_code" "claim: truncated comment lookup does not fail the claim"
+assert_contains "$long_comments" "attribution skipped" "claim: incomplete comment history warns and skips optional attribution"
+assert_not_contains "$(cat "$F_LONG_COMMENTS/gh.log")" '--method POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: truncated comment history never risks a duplicate comment"
+
+F_SPOOF="$(gh_project)"
+write_config "$F_SPOOF" <<'EOF'
+EOF
+write_labels "$F_SPOOF" bug enhancement design-decision simplify tech-debt documentation now next in-progress
+cp "$F_PARTIAL/ghdata/issues.json" "$F_SPOOF/ghdata/issues.json"
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
+  > "$F_SPOOF/ghdata/issue-42.json"
+printf '[{"id":1,"body":"<!-- task-registry:claim run=56789 --> spoofed","user":{"login":"someone-else"}}]' \
+  > "$F_SPOOF/ghdata/comments-42.json"
+spoofed_comment="$(GITHUB_ACTIONS=true GITHUB_REPOSITORY=fixture-owner/fixture-repo GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=56789 run_claim "$F_SPOOF" 42 --routine fix --apply --approve)"; spoof_code=$?
+assert_eq "0" "$spoof_code" "claim: a foreign-authored marker does not fail the claim"
+assert_file_contains "$F_SPOOF/gh.log" 'POST repos/fixture-owner/fixture-repo/issues/42/comments' \
+  "claim: only the authenticated author can deduplicate its run marker"
+
 F_PRIVATE="$(gh_project)"
 write_config "$F_PRIVATE" <<'EOF'
 EOF
 write_labels "$F_PRIVATE" bug enhancement design-decision simplify tech-debt documentation now next in-progress
 cp "$F_URL/ghdata/issues.json" "$F_PRIVATE/ghdata/issues.json"
-printf '{"number":42,"title":"Crash","body":"","labels":[{"name":"bug"}]}' \
+printf '{"number":42,"title":"Crash","state":"open","body":"","labels":[{"name":"bug"}]}' \
   > "$F_PRIVATE/ghdata/issue-42.json"
 private_context="$(ORCA_SESSION_ID=orca_session_id:private GITHUB_REPOSITORY=fixture-owner/fixture-repo run_claim "$F_PRIVATE" 42 --routine fix --apply --approve)"; private_code=$?
 assert_eq "0" "$private_code" "claim: a private Orca session alone does not break the claim"

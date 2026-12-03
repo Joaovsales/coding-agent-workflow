@@ -15,9 +15,9 @@ A successful GitHub issue claim keeps the configured claim label and also sets t
 
 ## Behavior
 
-GitHub claim eligibility, label choice and approval remain unchanged. After the configured claim label is successfully written, the command requests native `In progress` status. If the issue already has the claim label, the command may repair native status but only when its current status is unset, `Backlog`, or `Todo`; later statuses are preserved. A native-status failure reports that the claim label succeeded and leaves the retry path usable. GitHub issue statuses are a public preview and unsupported repositories may ignore status updates, so the provider confirms the returned status before reporting success.
+GitHub claim eligibility, label choice and approval remain unchanged. After the configured claim label is successfully written, the command requests native `In progress` status only when a fresh read finds the issue open and its status unset, `Backlog`, or `Todo`. A 200 response with a null status is a non-fatal unsupported-preview skip; a failed write reports that the label succeeded and leaves status repair available. Existing `In review` and later statuses are preserved.
 
-When GitHub Actions provides a valid `GITHUB_ACTIONS=true`, matching `GITHUB_REPOSITORY`, HTTPS `GITHUB_SERVER_URL`, and numeric `GITHUB_RUN_ID`, a concise claim comment links to that run. Other runtimes do not produce a comment. A matching existing claim comment suppresses duplicates.
+An already-claimed retry verifies routine ownership independently of the claim label. Without approval, it remains a successful no-op and explains that repair requires `--approve`. A closed issue is never newly claimed or attributed. When GitHub Actions provides a matching GitHub.com repository and run context, a concise claim comment links to that run; deduplication is scoped to the run and authenticated GitHub user. If comment history is truncated or the authenticated author cannot be verified, attribution is skipped with a warning and the claim succeeds.
 
 ## Inputs
 
@@ -31,7 +31,9 @@ The existing claim result includes whether the configured label and native issue
 
 - An issue already in `In review`, `Done`, or another status beyond `Backlog`/`Todo` keeps that status.
 - A successful label write followed by status failure is reported as partial success; retry can set status without duplicating the label.
-- A status update ignored by a repository outside the preview is reported as unsupported/unconfirmed and remains retryable.
+- A status update ignored by a repository outside the preview is a non-fatal unsupported-status skip; an HTTP error remains a partial failure repairable by retry.
+- A closed issue is refused before a fresh label write and is skipped before any status or attribution write.
+- A comment lookup over its safe page cap or without authenticated-user identity skips the optional comment without failing the claim.
 - A failed label write does not attempt status or comment writes.
 - Missing, malformed, or mismatched runtime URL inputs produce no comment.
 - Local providers and dry runs make no GitHub writes.
@@ -41,8 +43,16 @@ The existing claim result includes whether the configured label and native issue
 | # | Question | Decision | Source | Why |
 |---|---|---|---|---|
 | 1 | Which API expresses native issue status? | REST `PATCH /issues/{number}` with `status: In progress`; verify the returned status. | user + current GitHub docs | The endpoint documents statuses in public preview and says unsupported repositories may ignore the field. |
-| 2 | Which runtime URL is shareable? | Only a matching, validated GitHub Actions run URL already supplied by environment variables. | user | Orca IDs are private and invented links are prohibited. |
+| 2 | Which runtime URL is shareable? | Only a matching GitHub.com Actions repository/run URL with the actual `GH_HOST` and authenticated comment author verified. | user | Orca IDs, foreign HTTPS origins and unverified attribution are prohibited. |
 | 3 | Which statuses may be changed on retry? | Only missing, `Backlog`, or `Todo`. | assumed | This repairs partial status writes while preserving review and later progress. |
+| 4 | Can the status write be made conditional on the fresh issue state? | No; read immediately before `PATCH`, skip closed issues, and document the residual race. | assumed | GitHub documents conditional headers for safe reads and says unsafe-method conditionals are unsupported. |
+| 5 | When is an Actions comment safe to post or deduplicate? | Matching GitHub.com repository/run URL, complete comment lookup, and authenticated GitHub user identity; otherwise skip. | user | This prevents foreign-origin links, spoofed markers, and duplicate comments. |
+
+## Risks
+
+| ID | Risk | Likelihood | Impact | Mitigation | Slice |
+|---|---|---|---|---|---|
+| R1 | A concurrent close or later-status change lands after the fresh GET but before `PATCH`. | L | M | Skip already-closed/non-queue states and document that GitHub REST does not support conditional PATCH; return this limit for critic judgment. | 1 |
 
 ## Acceptance Criteria
 
@@ -52,6 +62,9 @@ The existing claim result includes whether the configured label and native issue
 - AC4: A valid matching Actions run URL creates one concise comment and retries do not duplicate it; private or malformed runtime values create no comment.
 - AC5: Dry runs and local-provider claims perform no GitHub writes, and existing eligibility and approval gates remain intact.
 - AC6: Focused fake-CLI regression evidence exercises the actual CLI without mutating a real issue.
+- AC7: Unsupported status responses are non-fatal, preserve a successful claim, and do not block optional attribution.
+- AC8: Closed issues and retries owned by another routine trigger no status or attribution writes; an unapproved already-claimed retry remains a successful no-op.
+- AC9: Comment dedupe is run-scoped and authenticated-author-scoped; truncated history and foreign HTTPS origins skip attribution without failing the claim.
 
 ## Implementation Paths
 
@@ -66,7 +79,7 @@ Sizing: 1 slice. Ceiling: per `slice/references/sizing.md`. Over: none.
 
 | # | Slice | Delivers | Surface | Blocked by | ACs | Verify | Size |
 |---|-------|----------|---------|------------|-----|--------|------|
-| 1 | GitHub claim write | Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note | `.agents/skills/task-registry/scripts/task-registry.py`, `.agents/skills/task-registry/scripts/registry/providers/github.py`, `tests/test-routine-selectors.sh`, `tests/fixtures/task-registry/gh`, `docs/task-tracking.md` | — | 1, 2, 3, 4, 5, 6 | `bash tests/test-routine-selectors.sh` | 5 files · 1 system · 6 ACs |
+| 1 | GitHub claim write | Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note | `.agents/skills/task-registry/scripts/task-registry.py`, `.agents/skills/task-registry/scripts/registry/providers/github.py`, `tests/test-routine-selectors.sh`, `tests/fixtures/task-registry/gh`, `docs/task-tracking.md` | — | 1–9 | `bash tests/test-routine-selectors.sh` | 5 files · 1 system · 9 ACs |
 
 ## Plan
 

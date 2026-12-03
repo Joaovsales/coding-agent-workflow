@@ -48,14 +48,23 @@ simplify = /make-it-simpler, /plan, /build, /quality-gate, /wrap-up-session
 build = /build, /quality-gate, /wrap-up-session
 ```
 
-GitHub claims keep the configured claim label and also set native issue status to
-`In progress` when the repository supports GitHub's issue-status preview. A retry
-repairs missing status but preserves `In review` and later states. If GitHub
-Actions supplies a matching run context, the claim adds one deduplicated comment
-with that run URL; local providers and dry runs do not write to GitHub.
-The status update uses REST API version `2026-03-10`; GitHub currently documents
-issue statuses as a public preview, so unsupported repositories may ignore the
-status field. See [Update an issue](https://docs.github.com/en/rest/issues/issues?apiVersion=2026-03-10).
+GitHub claims keep the configured claim label and set native issue status to
+`In progress` when the repository supports GitHub's issue-status preview. A 200
+response with a null status is treated as an unsupported-preview skip, so the
+successful label claim remains successful. Retries repair queue or missing
+status, preserve `In review` and later states, and leave an issue closed. If
+GitHub Actions supplies a matching GitHub.com run context, the claim adds one
+deduplicated comment when the complete comment history and authenticated author
+can be verified; otherwise attribution is skipped with a warning. Local
+providers and dry runs do not write to GitHub.
+
+Status reads and writes use REST API version `2026-03-10`; GitHub documents issue
+statuses as a public preview. The API does not support conditional headers on
+PATCH, so a concurrent close or later-status change after the final GET can
+still race with the status write. The implementation skips issues already
+closed at that GET and only writes from missing, Backlog or Todo. See [Update an
+issue](https://docs.github.com/en/rest/issues/issues?apiVersion=2026-03-10) and
+[REST API best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api).
 
 ## Credentials
 

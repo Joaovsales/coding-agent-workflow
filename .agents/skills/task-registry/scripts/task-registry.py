@@ -612,16 +612,7 @@ def _blocker_line(registry: Registry, blocker) -> str:
 
 
 def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
-    """Write the claim label onto one issue — the routine spine's step 2.
-
-    This is the contract's only write, and the only thing that stops two runs of
-    one routine picking the same top candidate. `select` excludes on the label's
-    PRESENCE, so without a way to put it there the exclusion could only ever fire
-    on a label a human applied by hand.
-
-    Idempotent: an issue already carrying the label is reported and left alone, so
-    a retried routine does not need to know whether its first attempt got through.
-    """
+    """Write the claim label, then best-effort repair GitHub's native status."""
     config = registry.config
     if not routine:
         return "task-registry: `claim` requires --routine <name>", 2
@@ -651,19 +642,10 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
         ), 1
 
     already_claimed = has_label(task.labels, config.claim_label)
-    if already_claimed:
-        if apply_writes and registry.provider.name == "github":
-            try:
-                outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
-            except ProviderError as exc:
-                return (
-                    f"claim: {task_ref} already carries {config.claim_label}; label is intact, "
-                    f"but native status/comment repair failed — {exc}"
-                ), 1
-            return f"claim: {task_ref} already carries {config.claim_label}; {outcome}", 0
-        return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
-
-    actual = select_routine(task.labels, config)
+    owner_labels = tuple(
+        label for label in task.labels if not has_label((label,), config.claim_label)
+    )
+    actual = select_routine(owner_labels, config)
     if actual != routine:
         owner = actual or "no routine — it carries no kind label"
         return (
@@ -672,6 +654,28 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
             "issue, which is the collision the claim label exists to prevent."
         ), 1
 
+    if already_claimed:
+        if task.is_terminal:
+            return f"claim: {task_ref} already carries {config.claim_label}; closed issue left unchanged", 0
+        if apply_writes and registry.provider.name == "github" and not registry.provider.gate.open:
+            return (
+                f"claim: {task_ref} already carries {config.claim_label}; no write made, "
+                "native status repair requires --approve"
+            ), 0
+        if apply_writes and registry.provider.name == "github":
+            try:
+                outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
+            except ProviderError as exc:
+                return (
+                    f"claim: {task_ref} already carries {config.claim_label}; label is intact, "
+                    f"but native status repair failed — {exc}"
+                ), 1
+            return f"claim: {task_ref} already carries {config.claim_label}; {outcome}", 0
+        return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
+
+    if task.is_terminal:
+        return f"task-registry: refusing to claim {task_ref} — it is closed", 1
+
     labels = tuple(add_unique_labels(task.labels, (config.claim_label,)))
     registry.provider.update_task(task.with_(labels=labels))
     message = f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}"
@@ -679,7 +683,7 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
         try:
             outcome = registry.provider.sync_claim_status(task, _claim_run_url(registry))
         except ProviderError as exc:
-            return f"{message}; label write succeeded, but native status/comment sync failed — {exc}", 1
+            return f"{message}; label write succeeded, but native status update failed — {exc}", 1
         message += f"; {outcome}"
     return message, 0
 
@@ -702,8 +706,10 @@ def _claim_run_url(registry: Registry) -> Optional[str]:
         server.port  # force malformed port validation before using netloc in a URL
     except ValueError:
         return None
-    if (server.scheme != "https" or not server.hostname or server.username
-            or server.password or server.path or server.query or server.fragment):
+    gh_host = os.environ.get("GH_HOST", "github.com").casefold()
+    if (server.scheme != "https" or server.hostname != "github.com"
+            or server.netloc.casefold() != "github.com" or gh_host != "github.com"
+            or server.username or server.password or server.path or server.query or server.fragment):
         return None
     return f"{server.scheme}://{server.netloc}/{repository}/actions/runs/{run_id}"
 

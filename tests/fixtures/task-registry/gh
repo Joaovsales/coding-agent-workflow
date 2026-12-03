@@ -43,6 +43,9 @@
 #                       writes alone exit 1, so a test can fail the second call
 #                       of a two-call write and leave the first one standing
 #   GH_MOCK_FAIL_STATUS fail only native issue status writes
+#   GH_MOCK_STATUS_UNAVAILABLE  successful status PATCH is ignored and returns status:null
+#   GH_MOCK_FAIL_COMMENT_READS fail only issue-comment history reads
+#   GH_MOCK_NO_USER            fail the authenticated-user identity lookup
 #   GH_MOCK_FAIL_READS  when set, every read under the repository answers 502,
 #                       the "could not ask" a caller must not read as "not found"
 #   GH_MOCK_NO_CCR      when set, the `pulls/<n>/ccr/*` routes answer 404, the
@@ -217,6 +220,8 @@ def save_pull(entry):
 if path == "user":
     if method != "GET":
         fail(404, "Not Found")
+    if os.environ.get("GH_MOCK_NO_USER"):
+        fail(401, "Bad credentials")
     if os.environ.get("GH_MOCK_UNAUTH"):
         fail(401, "Bad credentials")
     answer({"login": "fixture-user"})
@@ -255,6 +260,8 @@ if method == "GET":
         answer(page(load(f"timeline-{found.group(1)}.json", default=[])))
     found = re.fullmatch(r"issues/(\d+)/comments", route)
     if found:
+        if os.environ.get("GH_MOCK_FAIL_COMMENT_READS"):
+            fail(502, "Comment history unavailable")
         answer(page(load(f"comments-{found.group(1)}.json", default=[])))
     if route == "labels":
         answer(page(load("labels.json")))
@@ -301,6 +308,10 @@ if method in ("POST", "PATCH"):
             issue = next((entry for entry in load("issues.json", default=[])
                           if str(entry.get("number")) == number), {})
         issue.update(payload)
+        if "status" in payload:
+            issue["status"] = None if os.environ.get("GH_MOCK_STATUS_UNAVAILABLE") else {
+                "id": 4, "name": payload["status"], "category": "started"
+            }
         save(f"issue-{number}.json", issue)
         issue.setdefault("number", int(number))
         issue.setdefault("html_url", issue_url(number))
@@ -316,7 +327,8 @@ if method in ("POST", "PATCH"):
         payload = require_body("body")
         number = found.group(1)
         comments = load(f"comments-{number}.json", default=[])
-        comments.append({"id": len(comments) + 1, "body": payload["body"]})
+        comments.append({"id": len(comments) + 1, "body": payload["body"],
+                         "user": {"login": "fixture-user"}})
         save(f"comments-{number}.json", comments)
         answer({"id": len(comments), "html_url": issue_url(number) + f"#issuecomment-{len(comments)}"})
     if method == "POST" and route == "labels":

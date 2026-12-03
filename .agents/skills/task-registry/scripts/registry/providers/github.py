@@ -336,57 +336,82 @@ class GitHubProvider(TrackerProvider):
         self._add_issue_labels(self._number(task.external), additions)
 
     def sync_claim_status(self, task: Task, comment: Optional[str] = None) -> str:
-        """Set native issue status without moving work back from a later state."""
+        """Best-effort native status and run attribution after the durable label write."""
         if task.external is None:
             raise ProviderError(f"github: cannot update status for {task.id} — no issue reference")
         number = self._number(task.external)
-        current = self._json(["gh", "api", self._path("issues", number)])
-        status = current.get("status") or {}
-        status = status.get("name", "") if isinstance(status, dict) else str(status)
+        version_header = f"X-GitHub-Api-Version: {GITHUB_API_VERSION}"
+        current = self._json([
+            "gh", "api", "--header", version_header, self._path("issues", number)
+        ])
+        if (current.get("state") or "").casefold() != "open":
+            return "native status skipped (issue is not open); attribution skipped"
+
+        status_value = current.get("status") or {}
+        status = status_value.get("name", "") if isinstance(status_value, dict) else str(status_value)
         status = status.strip()
-        if status.casefold() in {"in review", "done", "not planned", "duplicate"}:
-            result = f"status preserved ({status})"
-        elif status.casefold() == "in progress":
+        if status.casefold() == "in progress":
             result = "status already In progress"
         elif not status or status.casefold() in {"backlog", "todo"}:
             self.gate.authorize(f"set In progress status on issue #{number}", self.name)
+            # GitHub documents conditional headers for safe reads, not PATCH. This
+            # fresh state/status read narrows but cannot eliminate a concurrent
+            # transition before the write.
             response = self._write(
                 "PATCH", self._path("issues", number), {"status": "In progress"},
-                headers=(f"X-GitHub-Api-Version: {GITHUB_API_VERSION}",),
+                headers=(version_header,),
             )
             confirmed = response.get("status") or {}
             confirmed = confirmed.get("name", "") if isinstance(confirmed, dict) else str(confirmed)
-            if confirmed.casefold() != "in progress":
-                raise ProviderError(
-                    f"github: issue #{number}: native In progress status was not confirmed; "
-                    "GitHub issue statuses may be unavailable for this repository"
-                )
-            result = "status set to In progress"
+            if not confirmed:
+                result = "status skipped (GitHub issue statuses unavailable for this repository)"
+            elif confirmed.casefold() == "in progress":
+                result = "status set to In progress"
+            else:
+                result = f"status left at {confirmed} after concurrent or unsupported update"
         else:
             result = f"status preserved ({status})"
 
         if comment:
-            comments, complete = self._paged(f"issues/{number}/comments", 300)
+            try:
+                comments, complete = self._paged(f"issues/{number}/comments", 300)
+            except ProviderError as exc:
+                return f"{result}; attribution skipped (comment history unavailable: {_unprefixed(exc)})"
             if not complete:
-                raise ProviderError(
-                    f"github: issue #{number}: comments are too numerous to safely check for "
-                    "an existing claim comment"
-                )
-            marker = "<!-- task-registry:claim -->"
-            if not any(marker in (entry.get("body") or "") for entry in comments):
+                return f"{result}; attribution skipped (comment history exceeds safe lookup limit)"
+            if not all(
+                isinstance(entry, dict)
+                and isinstance(entry.get("body"), str)
+                and isinstance(entry.get("user"), dict)
+                for entry in comments
+            ):
+                return f"{result}; attribution skipped (comment authorship could not be verified)"
+            try:
+                identity = self._json(["gh", "api", "user"])
+                login = identity.get("login") or ""
+            except ProviderError as exc:
+                return f"{result}; attribution skipped (authenticated author unavailable: {_unprefixed(exc)})"
+            if not isinstance(login, str) or not login:
+                return f"{result}; attribution skipped (authenticated author unavailable)"
+            run_id = re.search(r"/actions/runs/(\d+)$", comment)
+            if not run_id:
+                return f"{result}; attribution skipped (run URL is not canonical)"
+            marker = f"<!-- task-registry:claim run={run_id.group(1)} -->"
+            if not any(
+                marker in (entry.get("body") or "")
+                and (entry.get("user") or {}).get("login", "").casefold() == login.casefold()
+                for entry in comments
+            ):
                 try:
                     self.gate.authorize(f"comment on issue #{number} for claim", self.name)
                     self._write("POST", self._path("issues", number, "comments"), {
-                        "body": f"{marker}\nClaimed for {task.id}: {comment}"
+                        "body": f"{marker}\nClaimed task {task.id}: {comment}"
                     })
                 except ProviderError as exc:
-                    raise ProviderError(
-                        f"github: issue #{number}: {result}, but claim comment failed — "
-                        f"{_unprefixed(exc)}"
-                    ) from exc
+                    return f"{result}; attribution failed ({_unprefixed(exc)})"
                 result += "; comment added"
             else:
-                result += "; claim comment already present"
+                result += "; run comment already present from authenticated user"
         return result
 
     def close_task(self, task: Task, resolution: str = "done") -> Task:
