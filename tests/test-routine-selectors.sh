@@ -1287,7 +1287,7 @@ comments = json.loads(path.read_text(encoding="utf-8"))
 comments[1]["body"] += "\nTriage note: continue tracking this run."
 comments[1]["body"] = comments[1]["body"].replace(
     "https://github.com/fixture-owner/fixture-repo/actions/runs/12345",
-    "[Run](<https://github.com/fixture-owner/fixture-repo/actions/runs/12345>)",
+    '[Run](<https://github.com/fixture-owner/fixture-repo/actions/runs/12345> "workflow run")',
 )
 path.write_text(json.dumps(comments), encoding="utf-8")
 PY
@@ -1306,7 +1306,7 @@ assert_contains "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]
   "Triage note: continue tracking this run." \
   "claim: edited same-author attribution remains intact after serial retry dedupe"
 
-for bad_url in different-run-id longer-url; do
+for bad_url in different-run-id longer-url wrong-markdown-destination unicode-suffix; do
   F_URL_BOUNDARY="$(gh_project)"
   write_config "$F_URL_BOUNDARY" <<'EOF'
 EOF
@@ -1317,17 +1317,27 @@ EOF
     > "$F_URL_BOUNDARY/ghdata/issue-42.json"
   if [[ "$bad_url" == "different-run-id" ]]; then
     stale_url="https://github.com/fixture-owner/fixture-repo/actions/runs/123450"
-  else
+  elif [[ "$bad_url" == "longer-url" ]]; then
     stale_url="https://github.com/fixture-owner/fixture-repo/actions/runs/12345/notes"
+  else
+    stale_url="https://github.com/fixture-owner/fixture-repo/actions/runs/12345"
   fi
-  python3 - "$F_URL_BOUNDARY/ghdata/comments-42.json" "$stale_url" <<'PY'
+  python3 - "$F_URL_BOUNDARY/ghdata/comments-42.json" "$stale_url" "$bad_url" <<'PY'
 import json, pathlib, sys
 
 path = pathlib.Path(sys.argv[1])
 url = sys.argv[2]
+case = sys.argv[3]
+marker = "<!-- task-registry:claim run=12345 -->"
+if case == "wrong-markdown-destination":
+    body = marker + "\n[<" + url + ">](" + url + "/notes)"
+elif case == "unicode-suffix":
+    body = marker + "\nRun URL: " + url + "é"
+else:
+    body = marker + "\nClaimed via GitHub Actions: " + url
 path.write_text(json.dumps([{
     "id": 1,
-    "body": "<!-- task-registry:claim run=12345 -->\nClaimed via GitHub Actions: " + url,
+    "body": body,
     "user": {"login": "fixture-user"},
 }]), encoding="utf-8")
 PY

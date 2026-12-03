@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import unicodedata
 import urllib.parse
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -804,18 +805,37 @@ def _native_status_name(issue: Dict, error: str) -> str:
 
 
 def _contains_exact_url(body: str, url: str) -> bool:
-    """Find an exact URI token or Markdown link destination."""
+    """Find a bare exact URI or an exact inline Markdown link destination."""
     uri_characters = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
                       "0123456789-._~:/?#[]@!$&'()*+,;=%")
-    for match in re.finditer(re.escape(url), body):
-        before, after = body[:match.start()], body[match.end():]
-        if ((not before or before[-1] not in uri_characters)
-                and (not after or after[0] not in uri_characters)):
+
+    def is_url_character(char: str) -> bool:
+        category = unicodedata.category(char)
+        return char in uri_characters or category[0] in "LMN" or category == "Pc"
+
+    markdown_link = re.compile(
+        r'''\[(?P<label>[^\]\n]*)\]\(\s*'''
+        r'''(?P<destination><[^<>\s]+>|[^()\s<>]+)'''
+        r'''(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)'''
+    )
+    links = list(markdown_link.finditer(body))
+    for link in links:
+        destination = link.group("destination")
+        if destination.startswith("<") and destination.endswith(">"):
+            destination = destination[1:-1]
+        if destination == url:
             return True
-        # A Markdown destination is delimited by `](` and `)` or `](<` and `>)`;
-        # its punctuation is not part of the destination URL.
-        if (before.endswith("](") or before.endswith("](<")) and (
-                after.startswith(")") or after.startswith(">)")):
+
+    for match in re.finditer(re.escape(url), body):
+        in_markdown = any(
+            link.start() <= match.start() and match.end() <= link.end()
+            for link in links
+        )
+        if in_markdown:
+            continue
+        before, after = body[:match.start()], body[match.end():]
+        if ((not before or not is_url_character(before[-1]))
+                and (not after or not is_url_character(after[0]))):
             return True
     return False
 
