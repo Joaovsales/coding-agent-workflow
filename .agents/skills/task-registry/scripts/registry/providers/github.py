@@ -417,7 +417,10 @@ class GitHubProvider(TrackerProvider):
         run_id = run.path.rsplit("/", 1)[-1]
         marker = f"<!-- task-registry:claim run={run_id} -->"
         expected_body = f"{marker}\nClaimed via GitHub Actions: {run_url}"
-        matching_comments = [entry for entry in comments if entry["body"] == expected_body]
+        matching_comments = [
+            entry for entry in comments
+            if marker in entry["body"] and _contains_exact_url(entry["body"], run_url)
+        ]
         try:
             identity = self._json(["gh", "api", "--hostname", hostname, "user"])
         except ProviderError as exc:
@@ -794,6 +797,15 @@ def _native_status_name(issue: Dict, error: str) -> str:
     if not isinstance(name, str) or not name.strip():
         raise ProviderError(error)
     return name.strip()
+
+
+def _contains_exact_url(body: str, url: str) -> bool:
+    """Find a URL only when it is a separate URI token, not a longer URL prefix."""
+    uri_characters = re.escape("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                               "0123456789-._~:/?#[]@!$&'()*+,;=%")
+    return re.search(
+        rf"(?<![{uri_characters}]){re.escape(url)}(?![{uri_characters}])", body
+    ) is not None
 
 
 def closing_references_in(body: str) -> List[Tuple[str, str]]:

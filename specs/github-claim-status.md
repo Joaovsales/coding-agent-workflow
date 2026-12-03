@@ -13,7 +13,7 @@ implementation_paths:
 
 ## Summary
 
-A successful GitHub issue claim keeps the configured claim label. Native issue status mirroring is opt-in per repository; when enabled and supported, the claim sets the status to `In progress`. Claim retries repair a missing native status without overwriting `In review` or later statuses. Local providers and dry runs perform no writes.
+A successful GitHub issue claim keeps the configured claim label. Native issue status mirroring is opt-in per repository; when enabled and supported, the claim sets the status to `In progress`. Claim retries repair a missing native status without overwriting `In review` or later statuses. Local providers retain their local claim writes, while dry runs perform no writes.
 
 ## Behavior
 
