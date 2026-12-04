@@ -1611,18 +1611,22 @@ for token in "Full suite: <command>" "Affected tests: <command with {base}>"; do
   assert_contains "$BLOCK" "$token" "fewer full runs: the managed block tells every project to declare '$token'"
 done
 
-# --- one suite, no polling: no test run beside a suite, no poll loops --------
-# specs/fewer-full-suite-runs.md AC6. The load-contention cost came from
-# targeted loops beside a running suite; the lock only covers full runs, so
-# the rest of the rule lives in the prose of both skills.
+# --- suite admission is shared by full and targeted runs --------------------
 for skill in "$BUILD_SKILL" "$WRAP_SKILL"; do
   flat="$(flatten "$skill")"
-  for token in "One suite at a time, no polling." "no test run starts while a suite is running" \
-               "run_in_background" "completion notification" "foreground \`sleep\`" "poll loop" \
-               "leaves the working tree alone" "A refusal is not a test result." \
-               "never count it as a fix attempt" "already running\` on stderr means nothing ran"; do
-    assert_contains "$flat" "$token" "one suite: $skill names '$token'"
+  for token in "cached-suite.sh" "targeted" "run_in_background" "completion notification" \
+               'foreground `sleep`' 'poll loop' "leaves the working tree alone" \
+               "A refusal is not a test result." "never count it as a fix attempt" \
+               'already running` on stderr means nothing ran'; do
+    assert_contains "$flat" "$token" "suite admission: $skill names '$token'"
   done
+done
+for skill in build wrap-up-session auto-push yolo verify-evidence; do
+  assert_contains "$(flatten ".agents/skills/$skill/SKILL.md")" "suite slot" \
+    "suite admission: /$skill waits for a slot"
+done
+for token in "waits for a suite slot" "background task's completion" "refusal means no test ran"; do
+  assert_contains "$(flatten AGENTS.md)" "$token" "suite admission: AGENTS.md names '$token'"
 done
 
 # --- quality receipt (gate): /quality-gate owns the one review pass and mints its receipt

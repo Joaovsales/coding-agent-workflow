@@ -180,21 +180,18 @@ declared, the exact command `/build`'s baseline ran, so the key matches). The
 receipt's `tests` field does not replace it; a tree already proved green prints
 `cached-suite: reused green run` and costs nothing.
 
-**One suite at a time, no polling.** Launch the full suite as a background task
+**Wait for the background test task.** Launch full, affected, and targeted
+test commands through `cached-suite.sh` as a background task
 (`run_in_background` on Claude Code) and wait for its completion notification.
-While it runs, do only work that leaves the working tree alone — drafting the PR
-body in a scratch file outside the repository — because `cached-suite.sh` hashed
-the tree when the run started. Never wait in a foreground `sleep` or a poll
-loop. It refuses a second full run with exit 3, and no test run starts while a
-suite is running — no targeted file, no affected-test run — because a test beside
-a running suite shares its load and can fake a failure in either.
+The wrapper waits for a suite slot and reports when it starts. While it runs,
+do only work that leaves the working tree alone, such as drafting the PR body
+in a scratch file. Never wait in a foreground `sleep` or agent-side poll loop.
 
 **A refusal is not a test result.** Exit 3 with `cached-suite: a suite is
 already running` on stderr means nothing ran: never hand it to `code-debugger`
-and never count it as a fix attempt. Wait for this session's own job to finish
-and re-run; for another session's, report the pid and start time and stop. If
-tests fail, fix the root cause and re-run. Still failing after 2 fix attempts:
-report, do not push, and end through § *Terminal PR assertion*.
+and never count it as a fix attempt. Report the timeout or the manual recovery
+the wrapper printed. If tests fail, fix the root cause and re-run. Still failing
+after 2 fix attempts: report, do not push, and end through § *Terminal PR assertion*.
 
 ## Ship
 

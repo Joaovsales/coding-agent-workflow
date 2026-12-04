@@ -33,8 +33,12 @@ Before making any completion claim, execute every step in sequence:
 
 Skip any step = lying, not verifying.
 
-**Not checked is never clean.** A check that did not run — no command to run, a held
-suite lock, a missing tool, a review that could not be dispatched — is reported as
+When a test command runs through `cached-suite.sh`, wait for the background
+task to obtain a suite slot and finish. Exit 3 with its suite refusal line
+means no test ran.
+
+**Not checked is never clean.** A check that did not run — no command to run, a
+suite admission refusal, a missing tool, a review that could not be dispatched — is reported as
 `not checked: <check> — <reason>`: never as a pass, never omitted. A skip carries its reason.
 
 ### Common Failures

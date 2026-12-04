@@ -57,83 +57,27 @@ a cached record instead of re-running.
   theirs could never be reused, and `/build`'s baseline stops a red loop
   instead. A `/wrap-up-session` § *Full suite* on a tree already proved green costs
   nothing.
-- **One suite at a time.** The claim is the directory
-  `$(git rev-parse --git-common-dir)/cached-suite/lock`, created with `mkdir`, whose
-  ownership is decided by **the exclusive creation of its `owner` line** —
-  `set -C` (noclobber) makes the shell's own redirect an atomic exclusive create, so
-  the decision needs no external command and does not depend on what `mkdir`
-  reports. That matters: an affected `mkdir` binary can report success twice for one
-  path under contention (observed here with uutils coreutils 0.10.0, where two of
-  eight concurrent calls on one path returned success), and a claim that trusted the
-  exit status would then admit two suites. The `owner` line holds
-  `<pid> <ISO UTC start>`; whoever creates it owns the run, and no owner line is ever
-  taken over. A directory with **no** owner line is not yet a claim — the next
-  invocation creates the line and runs, which removes nothing and takes nothing that
-  was decided (a slightly wider window than the `mkdir`-only design, and the one state
-  that needs no manual recovery). A claim path that is a **symlink** is never
-  followed, and an owner record that is **not a regular file** is never opened: a FIFO
-  would block the wrapper and a device would swallow the record, so both are refusals
-  with the recovery text. A release unlinks only the owner record it wrote and then
-  removes the directory **only if it is still empty** (`rmdir`), so a claim another
-  invocation installs during the release survives — a handoff is safe and no recursive
-  delete ever runs on the shared path. A second invocation that cannot create the
-  line exits 3, starts nothing, and says which of these it is. Every one of those
-  refusals starts with the same line —
-  `cached-suite: a suite is already running` — so a caller recognises "nothing
-  ran" from the first words of the message whatever the reason, and the human
-  detail follows on the lines below it:
-  - **live** — the owner line names a positive pid of a process that is still
-    running: `cached-suite: a suite is already running (pid <n>, since <UTC
-    time>) — nothing was started`, then `cached-suite: wait for it to finish and
-    run again`. It never prints a removal command and never authorizes removal from
-    the pid, because that process may be the running suite — or an unrelated process
-    that inherited a reassigned pid. For that second case the refusal only *names*
-    the procedure the operator follows once the clone is verified idle (see
-    *Manual recovery* below), which is where removal is authorized.
-  - **indeterminate** — the owner record is blank, holds no canonical positive pid,
-    or cannot be read, or the claim path is a symlink or not a directory: the run
-    cannot tell whether a wrapper is starting, and says so rather than classifying
-    the claim.
-  - **abandoned** — the owner line names a process that is gone.
-
-  Those two share one headline — `cached-suite: a suite is already running or a claim
-  is in the way — nothing was started` — because neither can rule out a wrapper that
-  is starting: an operator triaging the refusal must not read "abandoned" into it. The
-  line below the headline says which it is, the claim's exact path follows as data,
-  and the manual recovery above is printed with it.
-  - **gone before it could be inspected** — `mkdir` failed and nothing is on the
-    path, either because a holder released its claim normally in between or because
-    the `mkdir` itself failed; Bash has no portable way to tell those apart:
-    `cached-suite: a suite is already running (the claim was gone before it could
-    be inspected) — nothing was started`, the `mkdir` diagnostic, and no cleanup
-    command at all, because there is no claim to remove. It is a refusal, not an
-    environment error, so no checkpoint reports it as a failed verification.
-  **Nothing ever removes a claim it did not create.** Reclaiming by guessing is
-  what let two suites run at once (#415), so the guess is gone and the decision
-  belongs to an operator.
-- **Manual recovery, and what it requires.** The wrapper prints the claim's path
-  as data and, quoted so a path with a space or a quote stays one operand, the
-  single `rm -rf` that removes it. Running it is the operator's decision, taken in
-  this order:
-  1. pause new suite starts in **every** worktree that shares this clone;
-  2. confirm that **both** kinds of process are idle — every wrapper invocation
-     (`cached-suite.sh`, which acquires the claim and hashes the tree *before* it
-     launches anything) **and** every wrapped suite process it started. A wrapper
-     that has taken its claim and is still hashing has no suite process to find, and
-     it is exactly the process the removal must not overtake;
-  3. keep the starts paused until the claim is gone, then remove it and resume.
-
-  The pause is part of the procedure, not a courtesy: the same path can be taken
-  again by another run at any moment, and a removal that lands after that deletes a
-  live claim and lets a second suite start. Removing the claim while a wrapper is
-  between acquisition and its command would do the same thing more slowly.
-  The skills extend the same rule to every test run: no targeted file or
-  affected-test run starts while a full suite is running. A refusal is not a
-  test result: it is never handed to a debugger or counted as a fix attempt.
-  When the running suite is the session's own background job, the session
-  waits for its completion notification and runs again; when it belongs to
-  another session or worktree, the session reports the pid and start time and
-  stops.
+- **Clone-wide admission.** Full and targeted commands share the numbered
+  slots described in [Queue test runs across worktrees](suite-admission-queue.md).
+  The exclusive creation of each slot's `owner` line via `set -C` decides who owns
+  it. An affected `mkdir` binary can report success twice under contention (#415),
+  so its status does not establish ownership. Slot 1 uses the original
+  `cached-suite/lock` directory. A directory with no owner line can be claimed
+  without removing it. Release unlinks only the invocation's own record and
+  uses `rmdir` so a successor's record survives.
+- **Refusals.** A live holder queues the new invocation. After timeout, exit 3
+  preserves the diagnostic `cached-suite: a suite is already running` with its
+  PID and UTC start and prints no removal command. Dead and indeterminate
+  claims refuse immediately with their exact path and the manual recovery
+  procedure. This includes a symbolic link or a non-directory claim, a
+  non-regular owner record, or an owner line that cannot be read as a
+  positive PID. A claim that disappears during acquisition is retried once;
+  a persistent failure with nothing on the path reports the acquisition
+  error and prints no removal command.
+- **No test result on refusal.** A refusal never goes to the debugger and
+  never counts as a fix attempt. Wait for the wrapper's own background task,
+  even when the holder belongs to another worktree. A waiting message is
+  progress, and the final exit code and refusal line determine the outcome.
 - **No poll loops.** The skills launch the full suite as a background task
   (`run_in_background` on Claude Code) and wait for its completion
   notification. While it runs they do only work that leaves the working tree
@@ -146,8 +90,8 @@ a cached record instead of re-running.
   against the build's base SHA. A project declares it below the end marker
   of `AGENTS.md` as `Affected tests: <command with {base}>`. In this
   repository that is `bash tests/affected.sh --run {base}`. `/build` runs it
-  through `cached-suite.sh` as well, so the lock refuses it beside a running
-  suite and an unchanged tree reuses its green run. When a project
+  through `cached-suite.sh` as well, so it shares admission with other test commands
+  and an unchanged tree reuses its green run. When a project
   declares none, the builder runs the test files that cover the changed
   paths and names them in its log line.
 - **This repository's selector.** `tests/affected.sh <base>` prints one
@@ -176,10 +120,20 @@ a cached record instead of re-running.
 - Records under `$(git rev-parse --git-common-dir)/cached-suite/`, one file
   per green key. The records are shared across the repository's worktrees and
   never committed.
-- A claim directory `$(git rev-parse --git-common-dir)/cached-suite/lock`
-  holding the running pid and start time, removed on exit.
+- One owner claim per active slot under `cached-suite/`. A green record can
+  include the sampled Linux process-tree peak RSS in KiB.
 - The wrapped command's stdout, stderr and exit status, unchanged, when the
   command runs.
+
+## Manual recovery
+
+If a claim cannot be inspected or its process is gone, pause new suite starts
+in **every** worktree sharing the clone. Confirm that **every wrapper invocation
+and every wrapped suite process** has stopped. A wrapper hashing its tree under
+a claim may have no suite process yet. Keep starts paused, remove the exact
+claim directory printed by the wrapper, then resume runs. The wrapper quotes
+the path as a single shell operand. For a live PID known to have been reassigned,
+use the same paused-and-idle procedure.
 
 ## Edge Cases
 
@@ -197,20 +151,10 @@ a cached record instead of re-running.
   directory to remove and what to confirm first. An operator clearing it by hand,
   after checking every worktree of the clone, is the whole recovery path — nothing
   is inferred from a pid, from an ownerless directory or from its age.
-- **Worktrees still running the old wrapper.** Until this change the wrapper
-  reclaimed a claim whose owner pid was dead, or that had no owner line and was
-  over a minute old, and it removed the claim and re-created it in separate
-  steps. Two consequences, both of which the rollout has to respect:
-  - old wrappers keep the original race **among themselves**;
-  - an old wrapper's reclaim is not atomic with its own check, so a stale claim it
-    has decided to remove can already have been removed by an operator and taken
-    again by a new run — the paused old wrapper then deletes that live claim, and
-    a second suite can start. Its check cannot be trusted to mean "still stale".
-  Updating every worktree that shares the lock is what ends this, and it is the
-  only coordinating step this change asks for. Until then: treat the clone as
-  single-version for suite runs, do not start a suite from a worktree whose wrapper
-  is older than the others, and do not treat any refusal naming a dead pid as
-  settled by the wrapper — it is the manual-recovery case.
+- **Worktrees still running the old wrapper.** The newest single-slot wrapper
+  shares slot 1 but does not recognize additional slots. Wrappers preceding
+  #415 could also reclaim dead claims. Update every worktree with `/sync`
+  before using additional slots.
 - **Renamed file.** `tests/affected.sh` lists both the old and the new path,
   so a test naming the old one is selected.
 - **Handoff logs.** `tasks/*.log` is ignored, so a Large-Artifact Handoff log
@@ -251,18 +195,9 @@ a cached record instead of re-running.
    same command prints `cached-suite: reused green run` and exits 0 without
    running `<cmd>`. A red run is not recorded. An edited or added file, or a
    different command, runs again (`tests/test-cached-suite.sh`).
-2. A second `cached-suite.sh` invocation while one is running exits 3 with
-   `cached-suite: a suite is already running` and starts nothing. A claim whose
-   owner is gone is refused with the same first line, left intact, and reported
-   with its exact path, the quoted removal command and the idle-across-worktrees
-   condition. A failed acquisition with nothing on the path is a refusal as well —
-   the claim may have been released normally, and Bash cannot read `mkdir`'s errno
-   portably — so it too exits 3 with `cached-suite: a suite is already running` and
-   no removal command. The checkpoint's rule is the refusal line, not the status:
-   `slice_outcome.py` reports `NOT_VERIFIED` when the exit status is 3 **and** one of
-   these lines is on stderr, and `VERIFICATION_FAILED` for any other non-zero exit —
-   including a setup failure such as usage, an unusable cache or scratch directory,
-   or an unhashable tree, which exit 2 without a refusal line
+2. Live contention queues up to the configured timeout; abandoned and
+   indeterminate claims print recovery and exit 3 without starting a command.
+   The checkpoint recognizes a refusal by its stderr line and exit status 3
    (`tests/test-cached-suite.sh`, `tests/test-slice-outcome.sh`).
 3. `tests/affected.sh <base>` prints the changed or added test files plus the
    test files that contain a changed path verbatim. It prints every test file
@@ -277,11 +212,9 @@ a cached record instead of re-running.
 5. `/wrap-up-session` § *Full suite* and the local worktree merge's merged-result run go through
    `cached-suite.sh`, and `/yolo` and `/auto-push` leave their baseline to
    `/build`'s cached pre-flight run (`tests/test-doc-conventions.sh`).
-6. `/build` and `/wrap-up-session` forbid starting any test run while a suite
-   is running, treat a lock refusal as no test result, and forbid foreground
-   `sleep` or poll loops. The full suite is
-   launched in the background and waited on through its completion
-   notification (`tests/test-doc-conventions.sh`).
+6. `/build` and `/wrap-up-session` use the shared wrapper for full and targeted
+   commands and wait on the background task's completion notification
+   (`tests/test-doc-conventions.sh`).
 7. `AGENTS.md` below the end marker declares
    `Full suite: bash tests/run.sh` and
    `Affected tests: bash tests/affected.sh --run {base}`; `/build`, `/yolo`,
@@ -294,7 +227,7 @@ a cached record instead of re-running.
 
 ## Implementation Paths
 
-- `.agents/skills/build/scripts/cached-suite.sh` — the tree-keyed cache and the one-suite lock around any full-suite command
+- `.agents/skills/build/scripts/cached-suite.sh` — the tree-keyed cache and the slot claims around any full-suite command
 - `.agents/skills/build/SKILL.md` — baseline through the cache; affected tests at every other checkpoint; the concurrency and no-poll rules
 - `.agents/skills/wrap-up-session/SKILL.md` — § Full suite through the cache; the concurrency and no-poll rules
 - `.agents/skills/wrap-up-session/references/closure-actions.md` — § Local worktree merge, the merged-result run through the cache
