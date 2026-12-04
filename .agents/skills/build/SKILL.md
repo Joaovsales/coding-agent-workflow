@@ -87,17 +87,17 @@ progress and drift further before finding out. Merge `main` in frequently.
 4. Grep `tasks/solutions/` frontmatter (`problem_type`, `module`, `tags`) for learnings relevant to the plan's target area
 5. Load `tasks/project-context.md` if it exists (architecture, protection list, conventions)
 6. Identify the project's test runner (check `package.json`, `Makefile`, `pyproject.toml`, etc.)
-7. Record the **base SHA** (`git rev-parse HEAD`) and run the full test suite
-   once, through the cache, to establish a **green baseline**:
+7. Record the **base SHA** (`git rev-parse HEAD`). Select the baseline with
+   `python3 .agents/skills/wrap-up-session/scripts/batch.py mode baseline`.
+   A worker launched with `JPLUGIN_BATCH_ID` gets `skip`. Continue to affected
+   tests and leave the full suite to the coordinator. A solo session gets
+   `full` and establishes a **green baseline** once through
    `.agents/skills/build/scripts/cached-suite.sh -- <full-suite command>`.
-   The command is the `Full suite: <command>` line below the `AGENTS.md` end
-   marker, verbatim — the cache key hashes the command, so every skill must
-   spell it the same way; when a project declares none, use the runner step 6
-   identified. A green run of that command on this tree is reused, not
-   repeated; `/yolo` and `/auto-push` leave their baseline to this step. This
-   is the build's only full run; the pre-push one belongs to
-   `/wrap-up-session` § *Full suite*.
-   - If tests fail before you start: fix or flag to user before proceeding
+   Use the `Full suite: <command>` line below the `AGENTS.md` end marker
+   verbatim, or the runner step 6 identified. A green run of the same command
+   and tree is reused. `/yolo` and `/auto-push` leave the baseline to this step.
+   The pre-push check belongs to `/wrap-up-session` § *Full suite*.
+   - If the baseline runs and fails: fix or flag to user before proceeding
    - Resolve the **affected-test command** every later checkpoint runs: the
      `Affected tests: <command with {base}>` line below the `AGENTS.md` end
      marker, with `{base}` replaced by the base SHA (in this repository,
@@ -392,7 +392,7 @@ before the steps below.
 When the ready set is exhausted, validate the work in closed slices:
 
 1. Run the **affected-test command** against the base SHA — every test file the
-   build touched, in one run. The pre-push full run is `/wrap-up-session` § *Full suite*.
+   build touched, in one run. The pre-push check is `/wrap-up-session` § *Full suite*.
    This run is not a "tests pass" claim under `/verify-evidence`, which wants
    the full suite; that claim is made after Step 6's run, never from here.
 2. Run linter / type checker if configured

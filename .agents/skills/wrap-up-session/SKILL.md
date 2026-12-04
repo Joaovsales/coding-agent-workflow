@@ -9,7 +9,7 @@ Close the session in five phases, in order:
 
 1. **Bookkeeping** — the no-change exit, learnings, registers, the shortcut ledger.
 2. **Reconcile** — spec reconciliation, the changed verification map, E2E coverage.
-3. **Gate** — the closure loop starts: the quality receipt, then the full suite.
+3. **Gate** — the closure loop starts: the quality receipt, then the pre-push tests.
 4. **Ship** — commit and push, the pull request and its closure actions, the run record, worktrees.
 5. **Done** — the terminal PR assertion and the report.
 
@@ -171,14 +171,13 @@ reports `approve: declined`, and the HOLD ends through § *Terminal PR assertion
 
 ### Full suite
 
-Every claim quotes real command output, and a `git diff` spot-check confirms
-the result — no "Done!" before verification. Run lint/typecheck, unit,
-integration and e2e; the full suite is the one pre-push full run and always goes
-through `.agents/skills/build/scripts/cached-suite.sh -- <full-suite command>`,
-with the `Full suite:` line below the `AGENTS.md` end marker verbatim (with none
-declared, the exact command `/build`'s baseline ran, so the key matches). The
-receipt's `tests` field does not replace it; a tree already proved green prints
-`cached-suite: reused green run` and costs nothing.
+Select the pre-push check with `python3 .agents/skills/wrap-up-session/scripts/batch.py mode wrap-up`.
+For `affected`, follow `.agents/skills/wrap-up-session/references/batch-close.md` § *Worker wrap-up*.
+For `full`, run lint/typecheck, unit, integration and e2e through
+`.agents/skills/build/scripts/cached-suite.sh -- <full-suite command>`.
+Use the `Full suite:` line below the `AGENTS.md` end marker verbatim, or the
+exact command the solo `/build` baseline ran. A cached green result prints
+`cached-suite: reused green run`. Verify and report the command's result.
 
 **Wait for the background test task.** Launch full, affected, and targeted
 test commands through `cached-suite.sh` as a background task
@@ -202,7 +201,7 @@ The `commit-push` action; hooks stay enabled for every commit the loop makes.
 1. Stage only relevant changes (`git add -p`); commit with a type prefix (`feat`,
    `fix`, `refactor`, `docs`, `test`, `chore`) and optional `Constraint:`,
    `Rejected:`, `Not-tested:`, `Confidence:` trailers
-2. Push: `git push -u origin <branch>`; an unattended run pushes with `UNATTENDED_SCAN=1` (`references/routines.md` § *Unattended scan*)
+2. Push with `git push -u origin <branch>` in solo mode. In batch mode use `python3 .agents/skills/wrap-up-session/scripts/batch.py worker-push` to keep the PR draft before pushing. For unattended runs set `UNATTENDED_SCAN=1` (`references/routines.md` § *Unattended scan*).
 3. Report `push: ok`; `push: non-ff` with the branch, which the engine routes to
    `references/closure-actions.md` § *Conflict repair*, never a rebase; or
    `push: denied`. Other failures: `references/closure-actions.md` § *Push failures*
@@ -211,7 +210,7 @@ The `commit-push` action; hooks stay enabled for every commit the loop makes.
 
 ### The Pull Request
 
-The `pr-sync` action owns PR creation and the `--draft` conditional.
+The `pr-sync` action owns PR creation. The PR adapter creates new batch PRs as drafts.
 § *Commit and push* and § *Worktree integration* both call it. Report
 `pr: <n>`, or `pr: failed` when `gh` is unreachable or linkage keeps refusing.
 

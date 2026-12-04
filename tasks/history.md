@@ -1416,3 +1416,7 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 ### [2026-12-04] — Suite admission queue
 - Key changes: Queued test runs across worktrees and added memory-gated Linux slots while preserving manual recovery and the refusal contract.
 - Learnings captured: Updated [cached-suite refusal evidence](solutions/tooling/a-cached-suite-refusal-is-its-lock-line-not-any-cached-suite-prefix.md).
+
+### [2026-12-04] — Worker batch suite
+- Key changes: Added an opt-in worker suite policy, draft PR handling, and a coordinator command for testing and publishing the combined worker branches.
+- Learnings captured: [Recheck batch inputs after publishing](solutions/patterns/recheck-batch-inputs-after-publishing.md).
