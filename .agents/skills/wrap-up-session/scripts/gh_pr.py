@@ -61,6 +61,7 @@ VIEW_FIELDS: Dict[str, Callable[[Dict], object]] = {
     "mergeable": lambda pull: MERGEABLE[pull.get("mergeable")],
     "headSha": lambda pull: (pull.get("head") or {}).get("sha", ""),
     "baseRef": lambda pull: (pull.get("base") or {}).get("ref", ""),
+    "isDraft": lambda pull: pull.get("draft"),
 }
 #: Seconds between polls (`checks --watch`, a null `mergeable`) and the watch
 #: budget. Environment overrides exist so the tests do not sleep.
@@ -170,12 +171,16 @@ def read_pull(slug: str, number: str) -> Dict:
     return pull
 
 
-def find_pull(slug: str, branch: str, state: str = "all") -> Dict:
-    """The newest pull request matching the head branch and requested state."""
+def pull_query(slug: str, branch: str, state: str) -> str:
     owner = slug.split("/")[0]
     # A branch name may carry `&` or `#`; quoted, it stays one query value.
     head = f"{owner}:{quote(branch, safe='/')}"
-    found = ask("GET", path(slug, f"pulls?head={head}&state={state}&per_page=1"))
+    return f"pulls?head={head}&state={state}"
+
+
+def find_pull(slug: str, branch: str, state: str = "all") -> Dict:
+    """The newest pull request matching the head branch and requested state."""
+    found = ask("GET", path(slug, f"{pull_query(slug, branch, state)}&per_page=1"))
     if not found:
         raise GhError(f"no pull request for {branch}", 1)
     return found[0]
@@ -225,7 +230,7 @@ def cmd_create(args: argparse.Namespace) -> int:
         raise GhError("not on a branch — a pull request needs a head branch")
     pull = ask("POST", path(slug, "pulls"), {
         "title": args.title, "head": head, "base": args.base,
-        "body": read_file(args.body_file), "draft": bool(args.draft),
+        "body": read_file(args.body_file), "draft": bool(args.draft or os.environ.get("JPLUGIN_BATCH_ID")),
     })
     print(pull.get("html_url", ""))
     return 0
@@ -259,19 +264,22 @@ def cmd_edit(args: argparse.Namespace) -> int:
 
 
 def cmd_ready(args: argparse.Namespace) -> int:
-    slug = repo_slug()
-    verb = "drafted" if args.undo else "marked ready"
-    route = "convert_to_draft" if args.undo else "ready_for_review"
-    if ask("POST", path(slug, "pulls", args.number, "ccr", route), tolerate=(404,)) is not None:
-        print(f"ready: #{args.number} {verb} through the ccr route")
+    return set_draft(repo_slug(), args.number, args.undo)
+
+
+def set_draft(slug: str, number: str, draft: bool) -> int:
+    verb = "drafted" if draft else "marked ready"
+    route = "convert_to_draft" if draft else "ready_for_review"
+    if ask("POST", path(slug, "pulls", number, "ccr", route), tolerate=(404,)) is not None:
+        print(f"ready: #{number} {verb} through the ccr route")
         return 0
     # A 404 on that route means no sandbox proxy, so GraphQL is reachable here.
-    command = ["gh", "pr", "ready", args.number] + (["--undo"] if args.undo else [])
+    command = ["gh", "pr", "ready", number] + (["--undo"] if draft else []) + ["--repo", f"github.com/{slug}"]
     completed = run(command)
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip() or "no output"
         raise GhError(f"no ccr route here, and `{' '.join(command)}` failed — {detail}")
-    print(f"ready: #{args.number} {verb} through gh pr ready (no ccr route)")
+    print(f"ready: #{number} {verb} through gh pr ready (no ccr route)")
     return 0
 
 

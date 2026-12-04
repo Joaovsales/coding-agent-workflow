@@ -61,3 +61,14 @@ it can cap Ceiling roles. For `critic`, resolve the parent tier against its
 planner floor and request the policy's planner model and effort only when
 the parent falls below that floor.
 
+
+## Coordinator-owned batches
+
+When separate workers will ship PRs that must pass one combined full suite,
+give them the same `JPLUGIN_BATCH_ID` in their launch environment. If the
+harness supplies a separate shell for each command, include the assignment in
+the worker prompt and pass it to the build and wrap-up mode checks. Collect
+each draft PR number and its final head SHA, and have workers pause pushes
+until you finish the shared check. Run the close command in
+`.agents/skills/wrap-up-session/references/batch-close.md`. Its red-run procedure
+narrows the combination by branch and sends the evidence to the worker.

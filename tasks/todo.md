@@ -3455,3 +3455,20 @@ Step ledger (routine `simplify`):
 - Completed: Suite admission queue, memory-gated Linux concurrency, and workflow guidance.
 - Pending: Pull request checks and merge.
 - Carry-forward: Design and build a coordinator-owned suite for worker batches after the queue lands.
+
+## Plan: Run the full suite once for a worker batch
+> Spec: specs/suite-batch.md
+- [x] Run the full suite once for a worker batch <!-- task-id: plan.specs-suite-batch-md --> ([#523](https://github.com/Joaovsales/jplugin-agentic-development/issues/523))
+
+### Slice 1/1 — Batch suite policy
+- [x] Batch suite policy — Worker suite selection and tested coordinator close
+  [x] TDD: tests/test-suite-batch.sh § batch — solo and worker modes, green, red and stale integration, and check-only probes (AC 1–3)
+  [x] TDD: tests/test-suite-batch.sh § workflows — worker draft, coordinator closure and red-run diagnosis instructions (AC 4)
+
+> Handover: Worker suite policy, draft publication, and coordinator verification with red-run diagnosis landed in this slice.
+> Surface: build and wrap-up guidance, the coordinator command, PR adapter, specs, test fixtures and plugin manifest.
+
+## Session Summary — [2026-12-04] [dc6dc6c..dc6dc6c]
+- Completed: Shared integration-suite workflow, worker affected-suite mode, and draft PR handling.
+- Pending: Pull request checks and merge.
+- Carry-forward: Downstream projects can adopt both suite changes through /sync.

@@ -202,6 +202,10 @@ assert_file_contains "$T/undo.log" "api --method POST repos/$HERE/pulls/7/ccr/co
 assert_eq "0" "$(grep -c '^pr ready' "$T/ready.log" "$T/undo.log" | awk -F: '{s+=$2} END {print s}')" \
   "ready: with the ccr route answering, gh pr ready never runs"
 
+ghpr draft-state view 8 --json isDraft -q .isDraft
+assert_exit 0 "view: isDraft can be queried by worker wrap-up"
+assert_eq false "$output" "view: false identifies an open ready-for-review PR"
+
 GH_MOCK_NO_CCR=1 ghpr noccr ready 7 --undo
 assert_exit 2 "ready: outside the sandbox, a gh pr ready that fails is could-not-ask"
 assert_file_contains "$T/noccr.log" "pr ready 7 --undo" \
@@ -209,6 +213,8 @@ assert_file_contains "$T/noccr.log" "pr ready 7 --undo" \
 assert_contains "$output" "gh pr ready 7 --undo" "ready: the failed fallback names the command it ran"
 PATH="$T/shim:$T/bin:$PATH" GH_MOCK_DIR="$T/ghdata" GH_MOCK_LOG="$T/shim.log" GH_MOCK_NO_CCR=1 \
   run in_work "$PY" "$GH_PR" ready 7 --undo
+assert_file_contains "$T/shim.log" "pr ready 7 --undo --repo github.com/$HERE" \
+  "ready: fallback explicitly targets the origin repository"
 assert_exit 0 "ready: a successful gh pr ready fallback exits 0"
 assert_contains "$output" "through gh pr ready (no ccr route)" "ready: the fallback path is reported"
 GH_MOCK_FAIL=1 ghpr ready-fail ready 8

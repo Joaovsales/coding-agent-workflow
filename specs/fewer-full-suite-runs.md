@@ -34,7 +34,7 @@ implementation_paths:
 
 ## Behavior
 
-A build session pays for the full suite at most twice: once for the green
+A solo build session pays for the full suite at most twice: once for the green
 baseline and once pre-push in `/wrap-up-session` § *Full suite*. Every other
 verification point runs only the **affected** test files. A second full-suite
 request on a tree that already passed, for the same command, is answered from
@@ -106,6 +106,10 @@ a cached record instead of re-running.
   runs only the named files. With no file arguments it runs every
   `tests/test-*.sh` as today. A named path that does not exist is a usage
   error (exit 2).
+
+Workers launched with `JPLUGIN_BATCH_ID` follow
+[the worker batch workflow](suite-batch.md). A batch's full suite runs once
+on the coordinator's integrated tree.
 
 ## Inputs
 

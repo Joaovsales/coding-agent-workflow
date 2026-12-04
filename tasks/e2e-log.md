@@ -2233,3 +2233,42 @@ Tier: CLI-FUNCTIONAL
 Command: `bash tests/test-doc-conventions.sh`
 Journey: Check each named skill and AGENTS.md for queue guidance and check the build and wrap-up refusal and completion rules.
 Result: PASS
+
+## CLI Walkthrough — Worker batch suite — 2026-12-04 dc6dc6c
+
+Spec: `specs/suite-batch.md`
+Surface: checked-out change with real Git and cached-suite commands, an isolated
+Git origin, and the repository's fake GitHub provider.
+
+### AC-1: Worker and solo suite selection
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/run.sh tests/test-suite-batch.sh tests/test-gh-pr.sh`
+Journey: Run both mode queries with and without a batch ID. A bare Git
+remote checks the draft state of both PRs for the worker branch at push time.
+The fake GitHub provider checks that a new worker PR is created as draft.
+Result: PASS
+
+### AC-2: Green batch close
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-suite-batch.sh`
+Journey: Fetch and merge two pinned worker heads into a fresh branch. Run the
+test command once on their combined tree, push the tested commit, and mark
+both PRs ready through the fake provider.
+Result: PASS
+
+### AC-3: Publication gates and diagnostic probes
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-suite-batch.sh`
+Journey: A failed suite, a cache admission refusal, a changed PR, a changed
+tested tree and an occupied integration branch all prevent publication.
+Drift or a promotion error during publication withdraws the integration ref
+and restores draft status. Fork PRs and mismatched push destinations are
+rejected before testing. Check-only tests the batch or one member without publication.
+Result: PASS
+
+### AC-4: Coordinator workflow
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-suite-batch.sh`
+Journey: Check the documented opt-in, draft workflow and branch-level
+diagnostic command against the executable interface.
+Result: PASS
