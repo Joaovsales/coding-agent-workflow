@@ -3432,3 +3432,10 @@ Step ledger (routine `simplify`):
 - Completed: paged GitHub responses now reject non-array pages and non-object entries; claim attribution skips malformed comment JSON/pages/entries with a warning while keeping label/status results. The malformed label-vocabulary fixture path also fails closed, and the failed-label regression proves the label POST was reached before follow-ups are checked.
 - Verification: focused fake-CLI suite 386 passed; full suite 110 files / 10,134 assertions passed with one skip.
 - Pending: fresh nonce-bound receipt review before PR; no genuine GitHub issue changed.
+
+## Session Summary — [2026-12-04] [99bd798..94e8c4c]
+- Completed: full-scope GitHub claim status and attribution work, including warning-and-skip handling for invalid issue references confined to optional attribution.
+- Verification: focused fake-CLI suites passed (497 selector, 54 provider, 48 GitHub regression assertions); affected and full suites passed; quality receipt GO at `3b98486d`.
+- Pending: PR checks and independent review follow-up; coordinator merge.
+- Carry-forward: native status writes and same-run attribution can race; the Actions `GITHUB_TOKEN` may not authorize `GET /user`.
+- [ ] Wrap-up coverage gap for github-issue-active 4bb31ab..94e8c4c <!-- task-id: wrap-up-debt.joaovsales-github-issue-active-4bb31ab-94e8c4c --> — The push of Joaovsales/github-issue-active from 4bb31ab to 94e8c4c carried 16 code commits without a matching Session S… ([#519](https://github.com/Joaovsales/jplugin-agentic-development/issues/519))
