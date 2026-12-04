@@ -2198,3 +2198,38 @@ validation for label and status writes.
 
 Result: PASS for fake-CLI coverage; no genuine issue was mutated. Live GitHub
 authorization and concurrent-write behavior remain unverified.
+
+## CLI Walkthrough — Suite admission queue — 2026-12-04 3ab9d31
+
+Spec: `specs/suite-admission-queue.md`
+Surface: actual cached-suite wrapper and isolated Git worktrees.
+
+### AC-1: Queued handoff
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-cached-suite.sh`
+Journey: Hold slot 1 and queue two commands. Each reports the live holder and runs only after a release. The simulated false-success mkdir test still admits no second owner.
+Result: PASS
+
+### AC-2: Memory admission
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-cached-suite.sh`
+Journey: Establish a sampled green peak, replace it with a known value and change the tree. A second command waits at one KiB below its budget, enters at the threshold, and cannot exceed the slot cap.
+Result: PASS
+
+### AC-3: Timeout and claim recovery
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-cached-suite.sh`
+Journey: A live holder queues then times out. A dead holder returns immediately with the paused-clone recovery text. Symlink, FIFO, malformed and replacement owners are left in place.
+Result: PASS
+
+### AC-4: Green evidence and reuse
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-cached-suite.sh`
+Journey: Reuse green evidence from a second worktree. Red runs and runs that edit the tested tree execute again. A measurable green run records its peak.
+Result: PASS
+
+### AC-5: Caller instructions
+Tier: CLI-FUNCTIONAL
+Command: `bash tests/test-doc-conventions.sh`
+Journey: Check each named skill and AGENTS.md for queue guidance and check the build and wrap-up refusal and completion rules.
+Result: PASS

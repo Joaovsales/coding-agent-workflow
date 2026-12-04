@@ -19,54 +19,16 @@
 # under `$(git rev-parse --git-common-dir)/cached-suite/`, shared by every
 # worktree of the repository and never committed.
 #
-# One suite at a time: the claim is the directory
-# `$(git rev-parse --git-common-dir)/cached-suite/lock`, created with `mkdir`, whose
-# ownership is decided by creating its `owner` line exclusively (`set -C`, a builtin
-# O_EXCL redirect). Nothing here trusts `mkdir`'s exit status for that decision — an
-# affected `mkdir` can report success twice for one path under contention — and
-# nothing here ever removes a claim it did not create. Two refusals, both exit 3
-# and both starting nothing:
+# Every worktree shares the numbered claims in the cache directory. Slot 1
+# keeps the legacy 'lock' path; Linux can admit extra slots with enough
+# available memory for a previously measured green run of the same command.
+# Exclusive owner creation, rather than mkdir, decides who owns a slot (#415).
 #
-# * a live claim — its owner line names a process that is still running — prints
-#   `cached-suite: a suite is already running (pid <n>, since <UTC time>)` and
-#   asks you to wait. It never suggests cleaning anything up, because that claim
-#   belongs to a suite that is running.
-# * an indeterminate claim — the owner record is blank, holds no positive pid, or
-#   cannot be read, or the path is a symlink or not a directory — and an abandoned
-#   one, whose recorded process is gone, share the headline
-#   `cached-suite: a suite is already running or a claim is in the way`, because
-#   neither can rule out a wrapper that is starting; the line below says which case
-#   it is. Then the claim's exact path and the manual recovery: pause new suite starts
-#   in **every** worktree that shares this clone, confirm that every suite process
-#   and every wrapper invocation has stopped, keep them paused until the claim is
-#   gone, and remove that one directory yourself. A symlink at the claim path is
-#   never followed and an owner record that is not a regular file is never opened.
-#
-# A claim directory with no owner line is not a claim: the next run creates the line
-# and runs, removing nothing. A release unlinks only the record it wrote and then
-# removes the directory only if it is still empty, so a handoff during release is
-# safe.
-#
-# Both start with the same line so a caller recognises "nothing ran" from the first
-# word of the message, whatever the reason.
-#
-# Recovering by guessing is what #415 removed; a human decides, with the starts
-# paused, so no replacement claim can be created between the check and the
-# removal.
-#
-# The checkpoint reads the refusal line, not the status: `slice_outcome.py` reports
-# NOT_VERIFIED for status 3 with one of these lines on stderr, and a failed
-# verification for any other non-zero status — including a setup failure, which exits
-# 2 with no refusal line.
-#
-# Exit status: the command's own; 3 when the claim refuses the run — a suite is
-# running, an abandoned claim is in the way, or the claim was gone before it could
-# be inspected — with nothing started, so a checkpoint records no verification
-# rather than a failed one; 2 on usage, on an unusable cache or scratch directory,
-# or on a working tree that cannot be hashed. The command may exit 2 or 3 itself,
-# so a caller tells a refusal apart by the `cached-suite:` line on stderr, never by
-# the status alone. A green run whose tree changed while it
-# ran is not recorded.
+# A live claim queues until a slot opens or the wait expires. Dead, unreadable
+# and unsafe claims require paused, clone-wide manual recovery (see
+# specs/fewer-full-suite-runs.md). The wrapper never clears another owner.
+# Exit 3 with the refusal line means nothing ran; exit 2 means setup failed.
+# Otherwise the wrapped command's own exit status passes through.
 set -uo pipefail
 
 die() { printf 'cached-suite: %s\n' "$1" >&2; exit 2; }
@@ -82,22 +44,41 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
 fi
 
 STORE="$(git rev-parse --path-format=absolute --git-common-dir)/cached-suite"
-LOCK="$STORE/lock"
+SLOTS=${CACHED_SUITE_SLOTS-2}
+MAX_WAIT=${CACHED_SUITE_MAX_WAIT_SECONDS-10800}
+MARGIN=${CACHED_SUITE_MARGIN_KIB-2097152}
+[[ "$SLOTS" =~ ^[1-9][0-9]{0,8}$ ]] || die "CACHED_SUITE_SLOTS must be a positive integer"
+[[ "$MAX_WAIT" =~ ^(0|[1-9][0-9]{0,8})$ ]] || die "CACHED_SUITE_MAX_WAIT_SECONDS must be a nonnegative integer"
+[[ "$MARGIN" =~ ^(0|[1-9][0-9]{0,11})$ ]] || die "CACHED_SUITE_MARGIN_KIB must be a nonnegative integer"
+PLATFORM="$(uname -s)"
+[ "$PLATFORM" = Linux ] || SLOTS=1
+MEMINFO=${CACHED_SUITE_MEMINFO:-/proc/meminfo}
 mkdir -p "$STORE" || die "cannot create $STORE"
 SCRATCH="$(mktemp -d "$STORE/tmp.XXXXXX")" || die "mktemp failed under $STORE"
-OWNS_LOCK=0
-cleanup() {
-  rm -rf "$SCRATCH"
-  # Release is the mirror of acquisition: unlink only the owner record this
-  # invocation wrote, then remove the directory only if it is still empty. A
-  # recursive delete never runs on the shared path, so a claim another invocation
-  # installed in the meantime survives — a handoff during release is safe — and no
-  # error is printed for it.
-  if [ "$OWNS_LOCK" -eq 1 ] && [ -f "$LOCK/owner" ] && [ ! -L "$LOCK/owner" ] \
-     && read -r owner _ 2>/dev/null < "$LOCK/owner" && [ "$owner" = "$$" ]; then
+LOCK=""
+SAMPLER=""
+stop_sampler() {
+  if [ -n "$SAMPLER" ]; then
+    kill "$SAMPLER" 2>/dev/null || true
+    wait "$SAMPLER" 2>/dev/null || true
+    SAMPLER=""
+  fi
+}
+release_slot() {
+  local record
+  # The successor's published owner survives rmdir during a handoff.
+  if [ -n "$LOCK" ] && [ ! -L "$LOCK" ] && [ -f "$LOCK/owner" ] && [ ! -L "$LOCK/owner" ] \
+     && IFS= read -r record 2>/dev/null < "$LOCK/owner" && [ "$record" = "$LOCK_OWNER" ]; then
     rm -f "$LOCK/owner"
     rmdir "$LOCK" 2>/dev/null || true
   fi
+  LOCK=""
+}
+
+cleanup() {
+  stop_sampler
+  rm -rf "$SCRATCH"
+  release_slot
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -119,148 +100,253 @@ working_tree_hash() {
   GIT_INDEX_FILE="$SCRATCH/index" git -C "$top" write-tree
 }
 
-# The claim: the directory `<common-dir>/cached-suite/lock` with an `owner` record
-# inside it. `mkdir` creates the directory an operator sees and removes; the decision
-# of who owns it is the **exclusive creation of the owner record** (`set -C`, a
-# builtin `O_EXCL` redirect), never `mkdir`'s exit status — an affected `mkdir` binary
-# reports success twice for one path under contention, and a claim that trusted it
-# admitted two suites.
-#
-# Nothing removed here is ever removed by a guess: a claim whose owner line exists is
-# never taken over, and every claim refusal starts with
-# `cached-suite: a suite is already running` — the line `slice_outcome.py` recognises
-# as "nothing ran" — with the human detail on the lines below it.
-
-# claim_shape: what is at the claim path, decided **without opening anything**. A
-# symlink is never followed, and an owner entry that is not a regular file is never
-# opened: opening a FIFO for writing would block forever, and a device would swallow
-# the record.
-claim_shape() {
-  if [ -L "$LOCK" ]; then printf 'symlink\n'; return; fi
-  if [ -e "$LOCK" ] && [ ! -d "$LOCK" ]; then printf 'not-directory\n'; return; fi
-  if [ -d "$LOCK" ] && { [ -L "$LOCK/owner" ] || { [ -e "$LOCK/owner" ] && [ ! -f "$LOCK/owner" ]; }; }; then
-    printf 'owner-not-regular\n'; return
+# A symlink or special file is never opened, including an owner FIFO.
+claim_problem() {
+  local claim=$1
+  if [ -L "$claim" ]; then
+    printf 'it is a symlink, which this script never follows'
+  elif [ -e "$claim" ] && [ ! -d "$claim" ]; then
+    printf 'it is not a directory this script created'
+  elif [ -L "$claim/owner" ] || { [ -e "$claim/owner" ] && [ ! -f "$claim/owner" ]; }; then
+    printf 'its owner record is not a regular file'
   fi
-  printf 'ok\n'
 }
 
-# claim_owner_create: create the owner record only if it does not exist yet, writing it
-# in the same redirection so the record is never published empty for longer than the
-# write itself.
-claim_owner_create() {
-  ( set -C; printf '%s %s\n' "$$" "$(utc_now)" > "$LOCK/owner" ) 2>/dev/null
-}
-
-take_lock() {
-  local failure="" mine="" shape=""
-  failure="$(mkdir "$LOCK" 2>&1)" || true
-  shape="$(claim_shape)"
-  if [ "$shape" = "ok" ] && claim_owner_create; then
-    OWNS_LOCK=1
-    # Confirm the record really is this invocation's before running anything: one that
-    # vanished or changed in the window is not a claim this run holds.
-    if [ -f "$LOCK/owner" ] && read -r mine _ 2>/dev/null < "$LOCK/owner" && [ "$mine" = "$$" ]; then
-      return 0
-    fi
-    OWNS_LOCK=0
-  fi
-  # Nothing is at the path: either a holder released normally in between or `mkdir`
-  # failed for its own reason, and Bash has no portable way to read that errno.
-  if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
-    {
-      printf 'cached-suite: a suite is already running (the claim was gone before it could be inspected) — nothing was started\n'
-      printf 'cached-suite: the claim %s is not there now: it was taken and released while this run tried\n' \
-        "$(printf '%q' "$LOCK")"
-      printf 'cached-suite: to create it, or it could not be created at all — mkdir said: %s\n' \
-        "${failure:-nothing}"
-      printf 'cached-suite: run again in a moment; nothing needs cleaning up\n'
-    } >&2
-    exit 3
-  fi
-
-  local pid="" since="" owner=0 why=""
-  case "$shape" in
-    symlink) why="it is a symlink, which this script never follows" ;;
-    not-directory) why="it is not a directory this script created" ;;
-    owner-not-regular) why="its owner record is not a regular file" ;;
-  esac
-  if [ -z "$why" ]; then
-    # A usable record holds a canonical decimal positive pid: digits only, no leading
-    # zero. Anything else — empty, not a number, `0`, `00`, `007` — is not an owner,
-    # and `kill -0` must never see it: `kill -0 0` would probe this process's own
-    # group and report a live suite that need not exist.
-    if [ -f "$LOCK/owner" ] && read -r pid since 2>/dev/null < "$LOCK/owner"; then
-      case "${pid:-}" in
-        ''|*[!0-9]*|0*) pid="" ;;
-        *) owner=1 ;;
-      esac
-    fi
-    if [ "$owner" -eq 1 ] && kill -0 "$pid" 2>/dev/null; then
-      printf 'cached-suite: a suite is already running (pid %s, since %s) — nothing was started\n' \
-        "$pid" "${since:-unknown}" >&2
-      printf 'cached-suite: wait for it to finish and run again\n' >&2
-      # A live pid is never enough to remove a claim: it may be a suite that is
-      # running, and it may be an unrelated process that now holds a reassigned pid.
-      # So this prints no removal command and authorizes nothing from the pid — it
-      # only names the procedure for an operator who has verified the clone is idle.
-      printf 'cached-suite: if you know that pid is not a suite (a reassigned pid), the clone-wide\n' >&2
-      printf 'cached-suite: paused-and-idle recovery procedure in specs/fewer-full-suite-runs.md\n' >&2
-      printf 'cached-suite: § Manual recovery is how this claim is cleared: pause new starts in every\n' >&2
-      printf 'cached-suite: worktree, confirm that every wrapper and every suite process is idle,\n' >&2
-      printf 'cached-suite: then remove the claim directory named in %s\n' \
-        "$(printf '%q' "$LOCK")" >&2
-      exit 3
-    fi
-  fi
-
+unsafe_claim() {
+  local claim=$1 problem=$2
   {
     printf 'cached-suite: a suite is already running or a claim is in the way — nothing was started\n'
-    if [ -n "$why" ]; then
-      printf 'cached-suite: %s\n' "$why"
-    elif [ "$owner" -eq 1 ]; then
-      printf 'cached-suite: it records pid %s, since %s, and that process is not running\n' \
-        "$pid" "${since:-unknown}"
-    elif [ -f "$LOCK/owner" ]; then
-      printf 'cached-suite: its owner record is empty or unreadable, so this run cannot tell whether a wrapper is starting\n'
-      printf 'cached-suite: run again in a moment if you started a suite just now\n'
-    else
-      printf 'cached-suite: it has no owner record yet, so this run cannot tell whether a wrapper is starting\n'
-    fi
-    # The path is printed as data — `%q` renders it as the single word a shell would
-    # read back — so a checkout whose path holds a space, a quote or a glob character
-    # still has exactly one claim path, here and in the command below.
-    printf 'cached-suite: the claim is %s\n' "$(printf '%q' "$LOCK")"
+    printf 'cached-suite: %s\n' "$problem"
+    printf 'cached-suite: the claim is %q\n' "$claim"
     printf 'cached-suite: to recover, pause new suite starts in EVERY worktree that shares this clone,\n'
     printf 'cached-suite: confirm that every suite process AND every wrapper invocation has stopped,\n'
     printf 'cached-suite: and keep the starts paused until the claim is gone — another run could take the\n'
     printf 'cached-suite: claim in between. Then remove that one directory yourself, and only then:\n'
-    printf '  rm -rf %s\n' "$(printf '%q' "$LOCK")"
+    printf '  rm -rf %q\n' "$claim"
   } >&2
   exit 3
 }
 
-take_lock
-TREE="$(working_tree_hash)" || die "could not hash the working tree"
+# A normal release can replace an owner between reading its record and probing
+# its PID. Diagnose a dead owner only while that same record is still present.
+slot_is_free() {
+  local claim=$1 problem record current
+  while :; do
+    problem="$(claim_problem "$claim")"
+    [ -z "$problem" ] || unsafe_claim "$claim" "$problem"
+    [ -f "$claim/owner" ] || return 0
+    # The exclusive open precedes its write. Allow a just-created zero-byte
+    # record one brief chance to finish publishing.
+    [ -s "$claim/owner" ] || { sleep 0.05; problem="$(claim_problem "$claim")"; }
+    [ -z "$problem" ] || unsafe_claim "$claim" "$problem"
+    if ! IFS= read -r record 2>/dev/null < "$claim/owner"; then
+      [ -f "$claim/owner" ] || return 0
+      unsafe_claim "$claim" "its owner record is empty or unreadable, so this run cannot tell whether a wrapper is starting"
+    fi
+    read -r owner_pid owner_since owner_peak <<< "$record"
+    [[ "$owner_pid" =~ ^[1-9][0-9]*$ ]] || \
+      unsafe_claim "$claim" "its owner record is empty or unreadable, so this run cannot tell whether a wrapper is starting"
+    if kill -0 "$owner_pid" 2>/dev/null; then
+      if [ "$owner_pid" != "$$" ]; then
+        holder_pid=$owner_pid
+        holder_since=$owner_since
+        holder_claim=$claim
+      fi
+      return 1
+    fi
+    problem="$(claim_problem "$claim")"
+    [ -z "$problem" ] || unsafe_claim "$claim" "$problem"
+    if IFS= read -r current 2>/dev/null < "$claim/owner" && [ "$current" = "$record" ]; then
+      unsafe_claim "$claim" "it records pid $owner_pid, since ${owner_since:-unknown}, and that process is not running"
+    fi
+  done
+}
+
+take_slot() {
+  local claim=$1 peak=${2:-} failure record mine attempt problem
+  # An owner can release between mkdir and exclusive creation. Retry that
+  # handoff once before reporting a persistent filesystem failure.
+  for attempt in 1 2; do
+    failure="$(mkdir "$claim" 2>&1)" || true
+    problem="$(claim_problem "$claim")"
+    [ -z "$problem" ] || unsafe_claim "$claim" "$problem"
+    record="$$ $(utc_now)${peak:+ $peak}"
+    if ( set -C; printf '%s\n' "$record" > "$claim/owner" ) 2>/dev/null \
+      && [ -f "$claim/owner" ] && [ ! -L "$claim/owner" ] \
+      && IFS= read -r mine 2>/dev/null < "$claim/owner" && [ "$mine" = "$record" ]; then
+      LOCK="$claim"
+      LOCK_OWNER="$record"
+      return 0
+    fi
+    slot_is_free "$claim" || return 1
+  done
+  {
+    printf 'cached-suite: a suite is already running (the claim was gone before it could be inspected) — nothing was started\n'
+    printf 'cached-suite: the claim %q could not be taken — mkdir said: %s\n' "$claim" "${failure:-nothing}"
+    printf 'cached-suite: run again in a moment; nothing needs cleaning up\n'
+  } >&2
+  exit 3
+}
+
+# Check every existing extra claim even if slot 1 is free or this invocation's
+# limit is lower. The reservation in an extra owner line is its measured peak.
+scan_extra_slots() {
+  local claim slot_number
+  reserved=0
+  for claim in "$STORE"/lock-*; do
+    slot_number=${claim##*-}
+    [[ "$slot_number" =~ ^([2-9]|[1-9][0-9]{1,8})$ ]] || continue
+    slot_is_free "$claim" && continue
+    [[ "$owner_peak" =~ ^[1-9][0-9]{0,11}$ ]] || unsafe_claim "$claim" "its memory reservation is missing or malformed"
+    reserved=$((reserved + owner_peak))
+  done
+}
+
+# Older green records have only the timestamp. Compare against the largest
+# measured green run of this command so a lighter tree cannot lower its budget.
+previous_peak() {
+  local peak=0 record recorded label
+  for record in "$STORE/"*-"$COMMAND_HASH"; do
+    [ -f "$record" ] || continue
+    {
+      read -r _ && read -r label recorded
+    } < "$record" || continue
+    if [[ "$label" = peak-rss-kib && "$recorded" =~ ^[1-9][0-9]{0,11}$ ]] && (( recorded > peak )); then
+      peak=$recorded
+    fi
+  done
+  printf '%s\n' "$peak"
+}
+
+memory_fits() {
+  local available
+  available="$(awk '$1 == "MemAvailable:" && $3 == "kB" { print $2; exit }' "$MEMINFO" 2>/dev/null)" || return 1
+  [[ "$available" =~ ^[1-9][0-9]{0,11}$ ]] && (( available >= $1 + MARGIN ))
+}
+
+live_refusal() {
+  {
+    printf 'cached-suite: a suite is already running (pid %s, since %s) — nothing was started\n' "$holder_pid" "${holder_since:-unknown}"
+    printf 'cached-suite: wait for it to finish and run again\n'
+    printf 'cached-suite: if you know that pid is not a suite (a reassigned pid), the clone-wide\n'
+    printf 'cached-suite: paused-and-idle recovery procedure in specs/fewer-full-suite-runs.md\n'
+    printf 'cached-suite: § Manual recovery is how this claim is cleared: pause new starts in every\n'
+    printf 'cached-suite: worktree, confirm that every wrapper and every suite process is idle,\n'
+    printf 'cached-suite: then remove the claim directory named in %q\n' "$holder_claim"
+  } >&2
+  exit 3
+}
+
+wait_for_slot() {
+  local holder_pid holder_since holder_claim owner_pid owner_since owner_peak
+  local reserved peak delay=1 waiting=0 remaining
+  local deadline=$((SECONDS + MAX_WAIT))
+  while :; do
+    scan_extra_slots
+    slot=1
+    take_slot "$STORE/lock" && return 0
+    if (( SLOTS > 1 )); then
+      peak="$(previous_peak)"
+      if (( peak > 0 )) && memory_fits "$((reserved + peak))"; then
+        for ((slot=2; slot<=SLOTS; slot++)); do
+          if take_slot "$STORE/lock-$slot" "$peak"; then
+            # Recheck after publishing. A concurrent claimant then sees this
+            # reservation even if the command has allocated no memory yet.
+            scan_extra_slots
+            memory_fits "$reserved" && return 0
+            release_slot
+            break
+          fi
+        done
+      fi
+    fi
+    (( SECONDS < deadline )) || live_refusal
+    if (( waiting == 0 )); then
+      printf 'cached-suite: waiting for a suite slot (pid %s, since %s)\n' "$holder_pid" "${holder_since:-unknown}" >&2
+      waiting=1
+    fi
+    remaining=$((deadline - SECONDS))
+    (( delay <= remaining )) || delay=$remaining
+    sleep "$delay"
+    if (( delay < 4 )); then delay=$((delay * 2)); fi
+  done
+}
+
+# Sample resident memory of the wrapper's command descendants. A suite may
+# run multiple jobs at once, so a per-process maximum would understate it.
+sample_rss() {
+  local sampler=$BASHPID sample peak=0
+  while kill -0 "$$" 2>/dev/null; do
+    sample="$(ps -e -o pid=,ppid=,rss= | awk -v root="$$" -v sampler="$sampler" '
+      { parent[$1] = $2; rss[$1] = $3 }
+      END {
+        for (pid in parent) {
+          p = pid
+          while (p && p != sampler && p != root) p = parent[p]
+          if (pid != root && p == root) total += rss[pid]
+        }
+        printf "%.0f\n", total
+      }')" || return
+    if (( sample > peak )); then
+      peak=$sample
+      printf '%s\n' "$peak" >> "$SCRATCH/peak"
+    fi
+    sleep 1
+  done
+}
+
 # environment_key: the facts about this machine a green run depends on.
 environment_key() {
-  printf '%s\n' "$(uname -s)"
+  printf '%s\n' "$PLATFORM"
   "${TEST_PYTHON:-python3}" --version 2>/dev/null || printf 'none\n'
   if command -v gh >/dev/null 2>&1; then printf 'gh present\n'; else printf 'gh absent\n'; fi
 }
 COMMAND_HASH="$( { environment_key; printf '%s\0' "$@"; } | git hash-object --stdin)"
+wait_for_slot
+TREE="$(working_tree_hash)" || die "could not hash the working tree"
 RECORD="$STORE/$TREE-$COMMAND_HASH"
 
 if [ -f "$RECORD" ]; then
-  printf 'cached-suite: reused green run of %s on tree %s from %s\n' "$*" "$TREE" "$(cat "$RECORD")"
+  IFS= read -r recorded_at < "$RECORD"
+  printf 'cached-suite: reused green run of %s on tree %s from %s\n' "$*" "$TREE" "$recorded_at"
   exit 0
 fi
 
-"$@"
+printf 'cached-suite: running in slot %s\n' "$slot" >&2
+timer=""
+if [ "$PLATFORM" = Linux ]; then
+  : > "$SCRATCH/peak"
+  : > "$SCRATCH/short-peak"
+  sample_rss </dev/null >/dev/null 2>&1 &
+  SAMPLER=$!
+  # GNU time supplies a lower bound for external commands that finish
+  # between samples, without changing how shell builtins are called.
+  if [ -x /usr/bin/time ] && [ "$(type -t -- "$1")" = file ] \
+    && [[ "$(/usr/bin/time --version 2>/dev/null)" = *"GNU Time"* ]]; then
+    timer=/usr/bin/time
+  fi
+fi
+if [ -n "$timer" ]; then
+  "$timer" -q -f '%M' -o "$SCRATCH/short-peak" -- "$@"
+else
+  "$@"
+fi
 status=$?
+stop_sampler
 if [ "$status" -eq 0 ]; then
   # A tree edited during the run was not the tree that was tested.
   if [ "$(working_tree_hash)" = "$TREE" ]; then
-    printf '%s UTC\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" > "$SCRATCH/record" && mv "$SCRATCH/record" "$RECORD"
+    peak=""
+    if [ "$PLATFORM" = Linux ]; then
+      peak="$(awk '/^[1-9][0-9]*$/ && $1 > peak { peak = $1 } END { if (peak) printf "%.0f\n", peak }' \
+        "$SCRATCH"/{peak,short-peak})"
+    fi
+    {
+      printf '%s UTC\n' "$(date -u '+%Y-%m-%d %H:%M:%S')"
+      if [ -n "$peak" ]; then
+        printf 'peak-rss-kib %s\n' "$peak"
+      fi
+    } > "$SCRATCH/record" && mv "$SCRATCH/record" "$RECORD"
   else
     printf 'cached-suite: the working tree changed during the run, not recorded\n' >&2
   fi

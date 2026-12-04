@@ -9,13 +9,12 @@ applies_when: a script or skill must tell "the suite was refused, nothing ran" f
 
 ## A cached-suite refusal is its lock line, not any cached-suite prefix
 
-**Claim**: `cached-suite.sh` exits 3 with
-`cached-suite: a suite is already running (pid <n>, since <time>)` when another
-suite holds the lock (`.agents/skills/build/scripts/cached-suite.sh:103-104`),
-but it also prints other `cached-suite:` notes on runs that *did* happen, for
-example `cached-suite: not a git repository, running uncached`
-(`cached-suite.sh:40`). The wrapped command's own exit status passes through, so
-a real test run that exits 3 after such a note is a failure, not a refusal.
+**Claim**: `cached-suite.sh` queues behind a live holder and emits a waiting
+line before trying again. A timeout or unsafe claim exits 3 with
+`cached-suite: a suite is already running` (`wait_for_slot`, `live_refusal`,
+and `unsafe_claim` in `.agents/skills/build/scripts/cached-suite.sh`).
+The wrapped command's own exit status passes through, so a test that exits 3
+after a running or uncached note is still a failure.
 
 **Rule**: match the lock-refusal text, not the bare `cached-suite:` prefix.
 `slice_outcome.py` does this with
@@ -24,6 +23,6 @@ lock reads as `verification_result=Unknown`; anything else that exits 3 is
 `False` (`tests/test-slice-outcome.sh` § *verification comes only from a run*,
 the `uncached.sh` case). The #441 quality gate caught the looser match.
 
-**Operationally**: the lock is shared across every worktree of the repository.
-An Orca worker that meets exit 3 with this line waits and retries; it never
-counts the refusal as a test result or a fix attempt.
+**Operationally**: suite slots are shared across worktrees. An Orca worker
+waits for its own queued background task and reports the timeout or manual
+recovery if the wrapper refuses admission.

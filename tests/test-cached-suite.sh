@@ -3,9 +3,7 @@
 # (specs/fewer-full-suite-runs.md AC 1 and 2): a green run of a command on a
 # working tree is recorded and reused; a red run, an edited or added file, or a
 # different command runs again; the claim is a `mkdir` directory whose owner record is
-# created exclusively, so a second invocation — or an abandoned claim left by a killed
-# suite — refuses with exit 3, starts nothing, and is recovered by hand after new
-# starts are paused across the clone.
+# created exclusively. Live claims queue, while unsafe claims fail closed.
 . "$(dirname "$0")/lib.sh"
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -146,30 +144,167 @@ bounded() {  # bounded <path> — up to 30 s for a background run to reach a sta
   [ -e "$1" ]
 }
 
-# Live contention: the claim is held while a suite runs, and the second run is
-# refused without starting anything.
+# One slot and two queued commands: releasing a holder admits only one at a time.
+export CACHED_SUITE_SLOTS=1 CACHED_SUITE_MAX_WAIT_SECONDS=25
+launch() {
+  (cd "$FIX" && exec bash "$SCRIPT" -- bash "$BOX/slow.sh" "$1" >"$BOX/$1.log" 2>&1) &
+  SUITE_PID=$!
+}
+await_log() {
+  local elapsed=0
+  until grep -Fq "$2" "$BOX/$1.log" 2>/dev/null; do
+    [ "$elapsed" -lt 100 ] || return 1
+    sleep 0.1
+    elapsed=$((elapsed + 1))
+  done
+}
 free_claim
-rm -f "$BOX/started-live" "$BOX/release-live"
-(cd "$FIX" && bash "$SCRIPT" -- bash "$BOX/slow.sh" live >/dev/null 2>&1) &
-SLOW=$!
-bounded "$BOX/started-live" || fail "the first suite never started"
-BEFORE="$(runs)"
-OUT="$(cached locked)"; STATUS=$?
-assert_eq "3" "$STATUS" "concurrent: a second invocation exits 3"
-assert_contains "$OUT" "cached-suite: a suite is already running (pid " \
-  "concurrent: gives the documented live-refusal line"
-assert_contains "$OUT" "since " "concurrent: names when it started"
-assert_not_contains "$OUT" "rm -rf" \
-  "concurrent: a live refusal never invites cleanup of a running suite's claim"
-assert_contains "$OUT" "wait for it to finish and run again" "concurrent: says to wait"
-NAMED="$(printf '%s' "$OUT" | sed -n 's/.*(pid \([0-9][0-9]*\), since .*/\1/p')"
-assert_true "concurrent: the refusal names the live holder, which is still running" \
-  -- kill -0 "$NAMED"
-assert_eq "$BEFORE" "$(runs)" "concurrent: the second command started nothing"
-: > "$BOX/release-live"
-wait "$SLOW"
-assert_file_absent "$CLAIM" "concurrent: the claim is removed when the run exits"
+launch holder; HOLDER=$SUITE_PID
+bounded "$BOX/started-holder" || fail "queue: holder did not start"
+launch waiter-a; WAITER_A=$SUITE_PID
+launch waiter-b; WAITER_B=$SUITE_PID
+for tag in waiter-a waiter-b; do
+  assert_true "queue: $tag reports the live holder and its start time" -- \
+    await_log "$tag" "waiting for a suite slot (pid $HOLDER, since "
+  assert_file_absent "$BOX/started-$tag" "queue: $tag waits while the holder runs"
+done
+: > "$BOX/release-holder"
+i=0
+while [ ! -e "$BOX/started-waiter-a" ] && [ ! -e "$BOX/started-waiter-b" ] && [ "$i" -lt 150 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+if [ -e "$BOX/started-waiter-a" ]; then FIRST=waiter-a; SECOND=waiter-b
+else FIRST=waiter-b; SECOND=waiter-a
+fi
+assert_file_exists "$BOX/started-$FIRST" "queue: release admits a waiting command"
+assert_file_absent "$BOX/started-$SECOND" "queue: only one command enters on release"
+: > "$BOX/release-$FIRST"
+assert_true "queue: the other starts after the next release" -- bounded "$BOX/started-$SECOND"
+: > "$BOX/release-$SECOND"
+wait "$HOLDER"; assert_eq 0 "$?" "queue: the holder completed"
+wait "$WAITER_A"; assert_eq 0 "$?" "queue: waiter A completed"
+wait "$WAITER_B"; assert_eq 0 "$?" "queue: waiter B completed"
+for tag in waiter-a waiter-b; do
+  assert_eq 1 "$(grep -c 'cached-suite: waiting' "$BOX/$tag.log")" "queue: $tag logs one waiting line"
+  assert_eq 1 "$(grep -c 'cached-suite: running in slot 1' "$BOX/$tag.log")" "queue: $tag logs one running line"
+done
+assert_file_absent "$CLAIM" "queue: the last run releases the claim"
 
+# Replace a dead observation with a live successor between the PID probe and
+# the filesystem recheck. The old PID can no longer diagnose this owner's claim.
+mkdir -p "$CLAIM"
+HANDOFF_DEAD="$(bash -c 'printf %s $$')"
+export HANDOFF_DEAD HANDOFF_CLAIM="$CLAIM" HANDOFF_LIVE=$$
+printf '%s 2026-01-01T00:00:00Z\n' "$HANDOFF_DEAD" > "$CLAIM/owner"
+kill() {
+  if [ "$1" = -0 ] && [ "$2" = "$HANDOFF_DEAD" ]; then
+    printf '%s 2026-01-01T01:00:00Z\n' "$HANDOFF_LIVE" > "$HANDOFF_CLAIM/owner"
+    return 1
+  fi
+  builtin kill "$@"
+}
+export -f kill
+OUT="$(CACHED_SUITE_MAX_WAIT_SECONDS=0 cached replacing-holder)"; STATUS=$?
+unset -f kill
+assert_eq 3 "$STATUS" "replaced owner: immediate attempt refused while the successor runs"
+assert_contains "$OUT" "pid $$, since 2026-01-01T01:00:00Z" "replaced owner: the refusal names the live successor"
+assert_not_contains "$OUT" "rm -rf" "replaced owner: never offers cleanup for the live successor"
+free_claim
+
+# A higher abandoned slot is a recovery blocker even when slot 1 is free.
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$CLAIM-2"
+  GONE="$(bash -c 'printf %s $$')"
+  printf '%s 2026-01-01T00:00:00Z 500\n' "$GONE" > "$CLAIM-2/owner"
+  OUT="$(CACHED_SUITE_SLOTS=2 cached dead-higher-slot)"; STATUS=$?
+  assert_eq 3 "$STATUS" "abandoned slot: a free slot 1 never bypasses recovery"
+  assert_contains "$OUT" "and that process is not running" "abandoned slot: identifies the dead owner"
+  assert_file_exists "$CLAIM-2/owner" "abandoned slot: the owner record is left untouched"
+  rm -rf "$CLAIM-2"
+fi
+
+# Reuse a fake command-specific green peak across trees for the memory boundary.
+if [ "$(uname -s)" = Linux ]; then
+  export CACHED_SUITE_SLOTS=2 CACHED_SUITE_MARGIN_KIB=100 CACHED_SUITE_MEMINFO="$BOX/meminfo"
+  printf 'MemAvailable: 999999 kB\n' > "$CACHED_SUITE_MEMINFO"
+  launch memory-holder; HOLDER=$SUITE_PID
+  bounded "$BOX/started-memory-holder" || fail "memory: holder did not start"
+  STARTS_BEFORE="$(runs)"
+  OUT="$(CACHED_SUITE_MAX_WAIT_SECONDS=0 cached no-peak)"; STATUS=$?
+  assert_eq 3 "$STATUS" "memory: an unmeasured command cannot take another slot"
+  assert_eq "$STARTS_BEFORE" "$(runs)" "memory: an unmeasured command never starts"
+  : > "$BOX/release-memory-holder"
+  wait "$HOLDER"
+
+  # Prime the actual sampler first, then replace the recorded peak to test the
+  # exact KiB boundary independently of the host and fixture's own RSS.
+  launch memory-known; PRIME=$SUITE_PID
+  bounded "$BOX/started-memory-known" || fail "memory: primer did not start"
+  sleep 2
+  : > "$BOX/release-memory-known"
+  wait "$PRIME"; assert_eq 0 "$?" "memory: the primer completed"
+  COMMAND_HASH="$( { printf 'Linux\n'; "${TEST_PYTHON:-python3}" --version 2>/dev/null || printf 'none\n';
+    if command -v gh >/dev/null 2>&1; then printf 'gh present\n'; else printf 'gh absent\n'; fi
+    printf '%s\0' bash "$BOX/slow.sh" memory-known; } | git -C "$FIX" hash-object --stdin)"
+  for record in "$COMMON/cached-suite/"*-"$COMMAND_HASH"; do
+    assert_true "memory: the exact command's green record contains measured RSS" -- \
+      grep -Eq '^peak-rss-kib [1-9][0-9]*$' "$record"
+    printf 'fixture time UTC\npeak-rss-kib 500\n' > "$record"
+  done
+  # A non-Linux platform gets only slot 1 even with matching green peak evidence.
+  FAKE_HASH="$( { printf 'FakeOS-A\n'; "${TEST_PYTHON:-python3}" --version 2>/dev/null || printf 'none\n';
+    if command -v gh >/dev/null 2>&1; then printf 'gh present\n'; else printf 'gh absent\n'; fi
+    printf '%s\0' bash "$BOX/slow.sh" memory-known; } | git -C "$FIX" hash-object --stdin)"
+  cp "$record" "${record%-$COMMAND_HASH}-$FAKE_HASH"
+  if [ -x /usr/bin/time ] && /usr/bin/time --version 2>&1 | grep -qi 'gnu time'; then
+    OUT="$(cached fast-rss)"
+    assert_contains "$OUT" 'ran fast-rss' "memory: a short external command completed"
+    FAST_HASH="$( { printf 'Linux\n'; "${TEST_PYTHON:-python3}" --version 2>/dev/null || printf 'none\n';
+      if command -v gh >/dev/null 2>&1; then printf 'gh present\n'; else printf 'gh absent\n'; fi
+      printf '%s\0' bash "$BOX/count.sh" fast-rss; } | git -C "$FIX" hash-object --stdin)"
+    assert_true "memory: a short green run retains a peak with GNU time" -- \
+      grep -Eq '^peak-rss-kib [1-9][0-9]*$' "$COMMON"/cached-suite/*-"$FAST_HASH"
+  fi
+  printf 'tree changed\n' >> "$FIX/file.txt"
+  launch memory-holder-2; HOLDER=$SUITE_PID
+  bounded "$BOX/started-memory-holder-2" || fail "memory: second holder did not start"
+  rm -f "$BOX/started-memory-known" "$BOX/release-memory-known"
+  (cd "$FIX" && PATH="$BOX/envbin:$PATH" CACHED_SUITE_MAX_WAIT_SECONDS=0 bash "$SCRIPT" -- \
+    bash "$BOX/slow.sh" memory-known >"$BOX/non-linux-admission.log" 2>&1)
+  assert_eq 3 "$?" "memory: non-Linux never admits an extra slot even with green peak evidence"
+  assert_file_absent "$BOX/started-memory-known" "memory: non-Linux starts nothing beside slot 1"
+  rm "$CACHED_SUITE_MEMINFO"
+  (cd "$FIX" && CACHED_SUITE_MAX_WAIT_SECONDS=0 bash "$SCRIPT" -- bash "$BOX/slow.sh" memory-known \
+    >"$BOX/missing-meminfo.log" 2>&1)
+  assert_eq 3 "$?" "memory: a missing memory source prevents additional admission"
+  assert_file_absent "$BOX/started-memory-known" "memory: missing memory evidence starts nothing"
+  printf 'MemAvailable: 599 kB\n' > "$CACHED_SUITE_MEMINFO"
+  launch memory-known; WAITER=$SUITE_PID
+  assert_true "memory: below peak plus margin the command waits" -- await_log memory-known "waiting for a suite slot"
+  assert_file_absent "$BOX/started-memory-known" "memory: below the threshold no command starts"
+  printf 'MemAvailable: 600 kB\n' > "$CACHED_SUITE_MEMINFO"
+  assert_true "memory: at peak plus margin slot 2 starts" -- bounded "$BOX/started-memory-known"
+  assert_file_exists "$CLAIM-2/owner" "memory: slot 2 has its own exclusive owner"
+  assert_true "memory: slot 1's owner is still live" -- kill -0 "$HOLDER"
+  (cd "$FIX" && CACHED_SUITE_MAX_WAIT_SECONDS=0 bash "$SCRIPT" -- bash "$BOX/slow.sh" memory-known \
+    >"$BOX/slot-cap.log" 2>&1)
+  assert_eq 3 "$?" "memory: spare memory cannot exceed the configured slot limit"
+  assert_file_contains "$BOX/memory-known.log" "running in slot 2" "memory: admission names slot 2"
+  # Slot 2 already reserved the only 500 KiB that can fit above the margin.
+  (cd "$FIX" && CACHED_SUITE_SLOTS=3 CACHED_SUITE_MAX_WAIT_SECONDS=0 timeout 4 bash "$SCRIPT" -- \
+    bash "$BOX/slow.sh" memory-known >"$BOX/reserved-memory.log" 2>&1)
+  assert_eq 3 "$?" "memory: concurrent extra slots cannot spend the same headroom"
+  assert_file_absent "$CLAIM-3" "memory: an unfunded extra slot is never left claimed"
+  : > "$BOX/release-memory-known"
+  : > "$BOX/release-memory-holder-2"
+  wait "$WAITER"; assert_eq 0 "$?" "memory: slot 2 completed"
+  wait "$HOLDER"
+  assert_file_absent "$CLAIM-2" "memory: slot 2's owner releases that slot"
+  unset CACHED_SUITE_MEMINFO CACHED_SUITE_MARGIN_KIB
+fi
+
+export CACHED_SUITE_SLOTS=1 CACHED_SUITE_MAX_WAIT_SECONDS=0
 # A claim held by a live process that is not a suite at all: the refusal must be the
 # live one, name that pid, and start nothing. The fixture holds the claim itself, so
 # the case does not depend on winning a race with a background suite.
@@ -177,7 +312,10 @@ free_claim
 mkdir -p "$CLAIM"
 printf '%s %s\n' "$$" "2026-01-01T00:00:00Z" > "$CLAIM/owner"
 HELD_BEFORE="$(cat "$CLAIM/owner")"
-OUT="$(cached held-by-test)"; STATUS=$?
+STARTED_AT=$SECONDS
+OUT="$(CACHED_SUITE_MAX_WAIT_SECONDS=1 cached held-by-test)"; STATUS=$?
+assert_true "timeout: the live owner caused a bounded wait" -- [ "$((SECONDS - STARTED_AT))" -ge 1 ]
+assert_contains "$OUT" "cached-suite: waiting for a suite slot" "timeout: reports waiting before refusing"
 assert_eq "3" "$STATUS" "held claim: refused while its owner is alive"
 assert_eq "$HELD_BEFORE" "$(cat "$CLAIM/owner" 2>/dev/null)" \
   "held claim: the refused run left the owner record unchanged"
@@ -190,23 +328,6 @@ assert_contains "$OUT" "cached-suite: a suite is already running (pid $$," \
 assert_not_contains "$OUT" "rm -rf" "held claim: a live refusal never offers a cleanup"
 assert_not_contains "$OUT" "ran held-by-test" "held claim: the command did not run"
 free_claim
-
-# Two starts that really overlap are covered by the live-contention case above, where
-# a background suite is confirmed to be running before the second invocation. What a
-# fixture can also show deterministically is that a legitimate second start is
-# admitted once the first run's claim is gone: nothing here blocks reuse.
-# Each run gets its own command, so neither can be answered from a green record.
-for tag in sequential-a sequential-b; do
-  rm -f "$BOX/started-$tag" "$BOX/starts-$tag" "$BOX/release-$tag"
-  : > "$BOX/release-$tag"
-  (cd "$FIX" && bash "$SCRIPT" -- bash "$BOX/slow.sh" "$tag" >/dev/null 2>&1); eval "STATUS_${tag//-/_}=$?"
-  eval "STARTS_${tag//-/_}=$(wc -l < "$BOX/starts-$tag" 2>/dev/null | tr -d ' ' || printf '0')"
-  assert_file_absent "$CLAIM" "sequential starts: $tag left no claim behind"
-done
-assert_eq "0 0" "$STATUS_sequential_a $STATUS_sequential_b" \
-  "sequential starts: two runs in turn both succeed"
-assert_eq "1 1" "$STARTS_sequential_a $STARTS_sequential_b" \
-  "sequential starts: each run really ran its own command"
 
 # Two contenders, bounded: the winner's wrapped command blocks until this fixture
 # releases it, so any arrival during that window must be refused. The assertions are
@@ -350,7 +471,8 @@ mkdir -p "$CLAIM"
 printf '%s 2026-01-01T00:00:00Z\n' "$DEAD" > "$CLAIM/owner"
 OWNER_BEFORE="$(cat "$CLAIM/owner")"
 OWNER_MODE_BEFORE="$(ls -ld "$CLAIM/owner" | cut -c1-10)"
-OUT="$(cached dead-claim)"; STATUS=$?
+OUT="$( (cd "$FIX" && CACHED_SUITE_MAX_WAIT_SECONDS=10800 timeout 10 bash "$SCRIPT" -- bash "$BOX/count.sh" dead-claim) 2>&1)"; STATUS=$?
+assert_not_contains "$OUT" "cached-suite: waiting" "dead claim: recovery is immediate"
 assert_eq "3" "$STATUS" "dead claim: refused, never reclaimed"
 assert_eq "$OWNER_BEFORE" "$(cat "$CLAIM/owner" 2>/dev/null)" \
   "dead claim: the refused run left the owner record byte-for-byte unchanged"

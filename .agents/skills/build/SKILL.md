@@ -102,8 +102,8 @@ progress and drift further before finding out. Merge `main` in frequently.
      `Affected tests: <command with {base}>` line below the `AGENTS.md` end
      marker, with `{base}` replaced by the base SHA (in this repository,
      `bash tests/affected.sh --run {base}`). Run it through
-     `cached-suite.sh -- <affected-test command>` too, so the lock refuses it
-     beside a running suite and an unchanged tree reuses its green run. When a
+     `cached-suite.sh -- <affected-test command>` too, sharing the suite
+     slots and reusing a green result on an unchanged tree. When a
      project declares none, run the test files that cover the changed paths
      and name them in the log line.
 8. **Classify acceptance criteria** — for each AC in the spec, tag as `logic | integration | user-facing`:
@@ -114,23 +114,21 @@ progress and drift further before finding out. Merge `main` in frequently.
    | `user-facing` | Auth flows, form submissions, navigation, UI state, anything a user sees or clicks |
    When an AC mixes types, classify by the highest tier (`user-facing` > `integration` > `logic`).
 
-**One suite at a time, no polling.** Launch the full suite as a background
-task (`run_in_background` on Claude Code) and wait for its completion
-notification. While it runs, do only work that leaves the working tree alone —
-reading the spec, classifying the ACs — because `cached-suite.sh` hashed the
-tree when the run started, and an edit made now would be pushed without a full
-run. Never wait in a foreground `sleep` or a poll loop. `cached-suite.sh`
-refuses a second full run with exit 3, and the rule extends to every test run:
-no test run starts while a suite is running — no targeted file, no
-affected-test run — because a test beside a running suite shares its load,
-slows both and can fake a failure in either.
+**Wait for the background test task.** Launch full, affected, and targeted
+test commands through `cached-suite.sh -- <command>` as a background task
+(`run_in_background` on Claude Code) and wait for its completion notification.
+The wrapper waits for a suite slot and reports when it starts; extra slots on
+Linux require measured memory headroom for the command. The wrapper defaults
+to two slots on Linux and one elsewhere. Set `CACHED_SUITE_SLOTS` consistently
+across the clone, `CACHED_SUITE_MARGIN_KIB` to change the 2 GiB safety margin,
+or `CACHED_SUITE_MAX_WAIT_SECONDS` to change the three-hour wait. While the task runs,
+do only work that leaves the working tree alone. Never wait in a foreground
+`sleep` or agent-side poll loop.
 
 **A refusal is not a test result.** Exit 3 with `cached-suite: a suite is
 already running` on stderr means nothing ran: never hand it to `code-debugger`
-and never count it as a fix attempt. When the running suite is this session's
-own background job, wait for its completion notification and run again; when
-it belongs to another session or worktree, report the pid and start time the
-line names and stop, rather than wait on a job this session cannot see finish.
+and never count it as a fix attempt. Report the timeout or the manual recovery
+the wrapper printed.
 
 ### Pre-Flight: Link the Feature Issue
 

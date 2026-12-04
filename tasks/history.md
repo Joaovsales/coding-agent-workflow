@@ -1412,3 +1412,7 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Pending: push, PR checks and review follow-up.
 - Carry-forward: status PATCH races, same-run concurrent comment races, and the
   Actions `GITHUB_TOKEN` `/user` authorization limitation remain documented.
+
+### [2026-12-04] — Suite admission queue
+- Key changes: Queued test runs across worktrees and added memory-gated Linux slots while preserving manual recovery and the refusal contract.
+- Learnings captured: Updated [cached-suite refusal evidence](solutions/tooling/a-cached-suite-refusal-is-its-lock-line-not-any-cached-suite-prefix.md).
