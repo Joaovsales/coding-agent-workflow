@@ -1400,3 +1400,15 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Learning: [Independent best-effort effects need independent error boundaries](solutions/patterns/independent-best-effort-effects-need-independent-error-boundaries.md).
 - Finding disposition: 1–3 and 5–6 fixed; 4 documented as a residual concurrency limit. No SHOULD-FIX is left unresolved in this revision.
 - Pending: nonce-bound receipt review of `73e7bd6`, then receipt, full suite and PR wrap-up.
+### [2026-12-03] — GitHub claim status optional attribution boundary
+
+- Key changes: Invalid GitHub issue references now warn and skip only optional
+  attribution; required issue validation remains in force for label and status
+  writes. Fake-CLI retry coverage exercises missing, null, and wrong-type refs
+  with mirroring off.
+- Verification: focused fake-CLI suite 497 assertions; affected and full suites passed;
+  full-scope receipt `GO` at fingerprint `3b98486d`. Independent review of `94e8c4c`
+  left one advisory fixture-helper refactor unchanged. No genuine issue was mutated.
+- Pending: push, PR checks and review follow-up.
+- Carry-forward: status PATCH races, same-run concurrent comment races, and the
+  Actions `GITHUB_TOKEN` `/user` authorization limitation remain documented.

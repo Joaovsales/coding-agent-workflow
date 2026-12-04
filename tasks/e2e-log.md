@@ -2175,5 +2175,26 @@ Surface: actual `task-registry claim` CLI against isolated fake `gh`; no genuine
 Evidence command: `bash tests/test-routine-selectors.sh` — 386 passed, 0 failed, 0 xfail, 0 skipped.
 
 Journey: malformed comment history responses cover malformed JSON, null and object page payloads, null/object entries, malformed body/user fields, and a null page on page two after a full first page. Every case keeps the successful claim label and mirrored status, emits an attribution skip warning, and sends no comment POST. A malformed neighboring labels entry also fails through the provider error path. The failed-label case now supplies its label vocabulary, verifies the fake provider rejected the actual label POST, then verifies no native-status or attribution follow-up occurred.
-
 Result: PASS for actual CLI handling against isolated fake-provider responses. Full suite passed: 110 files, 10,134 assertions, one skip.
+
+## Integration Proof — GitHub claim status optional attribution boundary — 2026-12-03 94e8c4c
+
+Spec: specs/github-claim-status.md (AC4)
+Commit: 94e8c4c544199c0abc1102fde55253ce6dd552f3
+Surface: actual `task-registry claim` CLI against isolated fake `gh`; no genuine GitHub issue changed.
+Evidence command: `bash tests/test-routine-selectors.sh` — 497 passed, 0 failed, 0 xfail, 0 skipped.
+
+### AC4: Invalid loaded issue references skip optional attribution without failing the claim
+
+This is integration evidence, not a live GitHub walkthrough. The project verification
+map explicitly limits its local-provider recipe and makes no GitHub authorization or
+concurrency claim.
+
+Ran the focused selector suite against the frozen commit. It exercised an eligible
+retry with attribution mirroring off and missing, null, and wrong-type GitHub
+issue references; each optional attribution attempt warned and skipped while the
+claim remained successful. The same tests retain required issue-reference
+validation for label and status writes.
+
+Result: PASS for fake-CLI coverage; no genuine issue was mutated. Live GitHub
+authorization and concurrent-write behavior remain unverified.
