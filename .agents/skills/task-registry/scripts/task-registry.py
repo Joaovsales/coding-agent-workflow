@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import traceback
 from typing import Optional
@@ -610,16 +611,7 @@ def _blocker_line(registry: Registry, blocker) -> str:
 
 
 def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
-    """Write the claim label onto one issue — the routine spine's step 2.
-
-    This is the contract's only write, and the only thing that stops two runs of
-    one routine picking the same top candidate. `select` excludes on the label's
-    PRESENCE, so without a way to put it there the exclusion could only ever fire
-    on a label a human applied by hand.
-
-    Idempotent: an issue already carrying the label is reported and left alone, so
-    a retried routine does not need to know whether its first attempt got through.
-    """
+    """Write the claim label, then best-effort repair GitHub's native status."""
     config = registry.config
     if not routine:
         return "task-registry: `claim` requires --routine <name>", 2
@@ -648,10 +640,14 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
             "must re-triage it and explicitly remove the hold before routine work resumes."
         ), 1
 
-    if has_label(task.labels, config.claim_label):
+    already_claimed = has_label(task.labels, config.claim_label)
+    if already_claimed and registry.provider.name != "github":
         return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
 
-    actual = select_routine(task.labels, config)
+    owner_labels = tuple(
+        label for label in task.labels if not has_label((label,), config.claim_label)
+    )
+    actual = select_routine(owner_labels, config)
     if actual != routine:
         owner = actual or "no routine — it carries no kind label"
         return (
@@ -660,9 +656,89 @@ def _claim(registry: Registry, routine, task_ref, apply_writes: bool):
             "issue, which is the collision the claim label exists to prevent."
         ), 1
 
+    if already_claimed:
+        if registry.provider.claim_issue_is_closed(task):
+            return f"claim: {task_ref} already carries {config.claim_label}; closed issue left unchanged", 0
+        run_url = _claim_run_url(registry) if registry.provider.name == "github" else None
+        needs_followup = config.mirror_claim_status or bool(run_url)
+        if apply_writes and registry.provider.name == "github" and needs_followup:
+            if not registry.provider.gate.open:
+                required = "native status repair" if config.mirror_claim_status else "run attribution"
+                if config.mirror_claim_status and run_url:
+                    required = "native status repair and run attribution"
+                return (
+                    f"claim: {task_ref} already carries {config.claim_label}; no write made, "
+                    f"{required} requires --approve"
+                ), 0
+            try:
+                outcomes, status_error = _claim_github_followups(registry, task, run_url)
+            except ProviderError as exc:
+                return (
+                    f"claim: {task_ref} already carries {config.claim_label}; label is intact, "
+                    f"but native status repair failed — {exc}"
+                ), 1
+            message = f"claim: {task_ref} already carries {config.claim_label}"
+            if outcomes:
+                message += f"; {'; '.join(outcomes)}"
+            if status_error:
+                return f"{message}; native status repair failed — {status_error}", 1
+            if outcomes:
+                return message, 0
+        return f"claim: {task_ref} already carries {config.claim_label} — nothing to do", 0
+
+    if registry.provider.claim_issue_is_closed(task):
+        return f"task-registry: refusing to claim {task_ref} — it is closed", 1
+
     labels = tuple(add_unique_labels(task.labels, (config.claim_label,)))
     registry.provider.update_task(task.with_(labels=labels))
-    return f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}", 0
+    message = f"claim: wrote {config.claim_label} to {task_ref} for routine {routine}"
+    if registry.provider.name == "github":
+        try:
+            outcomes, status_error = _claim_github_followups(registry, task, _claim_run_url(registry))
+        except ProviderError as exc:
+            return f"{message}; label write succeeded, but native status update failed — {exc}", 1
+        if outcomes:
+            message += f"; {'; '.join(outcomes)}"
+        if status_error:
+            return f"{message}; label write succeeded, but native status update failed — {status_error}", 1
+    return message, 0
+
+
+def _claim_github_followups(registry, task, run_url: Optional[str]):
+    """Apply enabled status mirroring and independent optional run attribution."""
+    outcomes = []
+    status_error = None
+    issue_closed = False
+    if registry.config.mirror_claim_status:
+        try:
+            status_outcome, issue_closed = registry.provider.sync_claim_status(task)
+            outcomes.append(status_outcome)
+        except ProviderError as exc:
+            status_error = str(exc)
+    if run_url:
+        if issue_closed:
+            outcomes.append("attribution skipped (issue is closed)")
+        else:
+            outcomes.append(registry.provider.add_claim_attribution(task, run_url))
+    return outcomes, status_error
+
+
+def _claim_run_url(registry: Registry) -> Optional[str]:
+    """Return only a run URL supplied by a matching GitHub Actions environment."""
+    if os.environ.get("GITHUB_ACTIONS", "").casefold() != "true":
+        return None
+    configured_repository = registry.config.repository or getattr(registry.provider, "repository", None)
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if (not configured_repository
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or repository.casefold() != configured_repository.casefold()):
+        return None
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if not re.fullmatch(r"[0-9]+", run_id):
+        return None
+    if os.environ.get("GITHUB_SERVER_URL", "") != "https://github.com":
+        return None
+    return f"https://github.com/{repository.casefold()}/actions/runs/{run_id}"
 
 
 def _producer_refusal(routine: str, command: str) -> str:

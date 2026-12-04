@@ -79,6 +79,9 @@ next = medium
 ; skipped as in-flight. Disjoint selectors stop two DIFFERENT routines claiming
 ; one issue — only this stops two runs of the SAME routine overlapping.
 claim_label = in-progress
+; Optional GitHub issue-status mirror for claims. Absent or false leaves native
+; issue status untouched; set true only when this repository opts in.
+; mirror_claim_status = true
 
 ; Human investigation hold. Every consumer excludes issues carrying this label,
 ; even when the claim label is absent. Humans remove it only after re-triage.

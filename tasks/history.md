@@ -1361,3 +1361,54 @@ could-not-run scan and the Git-configuration/PATH residual boundary.
 - Preserved omitted index summaries and validated changed existing rows before persistence.
 - Exercised explicit clearing, preview/apply refusal and both GitHub creation paths with disposable CLI fixtures.
 - Learning: [Distinguish an omitted index summary from an explicit empty update](solutions/bugs/distinguish-an-omitted-index-summary-from-an-explicit-empty-update.md).
+
+### [2026-12-03] — GitHub claim status
+
+- Implemented native GitHub `In progress` status after successful claims, preserving `In review` and later states and keeping status repairs available after partial failure.
+- Added a deduplicated Actions run comment only for validated repository-matching runtime context; no comment is generated from private Orca session IDs.
+- Verified with `bash tests/test-routine-selectors.sh` (269 passed) and Python compilation; no real issue was mutated.
+- Pending: coordinator independent review, full suite and PR checks.
+
+### [2026-12-03] — GitHub claim status review corrections
+
+- Claude Opus 5.5 findings: unsupported status `null` is a non-fatal skip; retries preserve the no-op without approval; comment history truncation and author lookup failures skip attribution; run markers are scoped to run and authenticated user; fake `gh` now returns object/null status shapes.
+- Sol 6.2 findings: retries validate routine ownership without the claim label; closed issues are refused before fresh writes; run URLs are restricted to the configured GitHub.com host/repository; the outdated claim docstring and missing regressions were corrected.
+- Verified `python3 -m py_compile` and `bash tests/test-routine-selectors.sh` (296 passed); no real issue was mutated.
+- Residual limitation for re-review: GitHub REST does not support conditional headers on `PATCH`; a close or later-status change after the fresh GET can race with the write. The code skips closed/non-queue states observed at the GET and the docs state the residual risk.
+- Pending: coordinator re-review and explicit clearance before quality receipt, classification, full suite, E2E evidence or PR.
+
+### [2026-12-03] — GitHub claim status opt-in review revision
+
+- Added `[routines] mirror_claim_status`, defaulting off; claim labels and optional verified Actions attribution remain independent.
+- Updated the specification and task-tracking docs; fake CLI proves absent/off make no status API calls and opt-in retains guarded mirroring.
+- Verified Python compilation, `bash tests/test-routine-selectors.sh` (303 passed), and `git diff --check`; no real issue was mutated.
+- Remaining for reviewer judgment: a close or later-status change can race between the fresh GET and PATCH because GitHub documents no conditional PATCH support.
+- Pending: revised-head reviewer clearance before quality receipt, classification, full suite, E2E evidence or PR.
+
+### [2026-12-03] — GitHub claim status attribution after status failure
+
+- Isolated status synchronization errors so they remain partial failures after a durable claim label, while eligible Actions attribution still runs independently.
+- Fake-GitHub CLI proves the run comment is posted on the failed status attempt and is deduplicated after status repair; `bash tests/test-routine-selectors.sh` passed 307 assertions and Python compilation passed.
+- Follow-up recorded: Actions' default installation `GITHUB_TOKEN` may not authorize `GET /user`; attribution remains safely skipped when authenticated authorship cannot be verified.
+- Pending: focused review clearance; PR remains unopened.
+
+### [2026-12-03] — GitHub claim status receipt corrections
+
+- Fixed the nonce-bound receipt findings: the spec summary now states opt-in behavior; Actions attribution requires the exact canonical GitHub.com URL and ASCII decimal run ID; a fresh closed-status read stops attribution while status API errors remain independent.
+- Added fake-CLI cases for failed status GET attribution, close-after-initial-read suppression, malformed URLs/IDs, and same-author attribution on a different run. Documented the residual same-run concurrent comment race without adding locking or external state.
+- Verification: Python compilation, `bash -n tests/test-routine-selectors.sh`, `bash tests/test-routine-selectors.sh` (323 passed), slice validation/readiness, and `git diff --check`; no genuine issue was mutated.
+- Learning: [Independent best-effort effects need independent error boundaries](solutions/patterns/independent-best-effort-effects-need-independent-error-boundaries.md).
+- Finding disposition: 1–3 and 5–6 fixed; 4 documented as a residual concurrency limit. No SHOULD-FIX is left unresolved in this revision.
+- Pending: nonce-bound receipt review of `73e7bd6`, then receipt, full suite and PR wrap-up.
+### [2026-12-03] — GitHub claim status optional attribution boundary
+
+- Key changes: Invalid GitHub issue references now warn and skip only optional
+  attribution; required issue validation remains in force for label and status
+  writes. Fake-CLI retry coverage exercises missing, null, and wrong-type refs
+  with mirroring off.
+- Verification: focused fake-CLI suite 497 assertions; affected and full suites passed;
+  full-scope receipt `GO` at fingerprint `3b98486d`. Independent review of `94e8c4c`
+  left one advisory fixture-helper refactor unchanged. No genuine issue was mutated.
+- Pending: push, PR checks and review follow-up.
+- Carry-forward: status PATCH races, same-run concurrent comment races, and the
+  Actions `GITHUB_TOKEN` `/user` authorization limitation remain documented.

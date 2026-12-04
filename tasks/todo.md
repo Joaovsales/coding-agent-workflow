@@ -3388,3 +3388,54 @@ Step ledger (routine `simplify`):
 
 - Completed: #497 GitHub fixtures explicitly approve only the intended external writes.
 - Pending: revised-head CI checks.
+
+## Plan: GitHub claim status
+> Spec: specs/github-claim-status.md
+- [x] GitHub claim status <!-- task-id: plan.specs-github-claim-status-md -->
+
+### Slice 1/1 — GitHub claim write
+- [x] GitHub claim write — Native status, safe retry, optional Actions comment, focused fake-CLI evidence and contract note
+
+> Handover: opt-in revision adds `[routines] mirror_claim_status` (absent/off skips status API calls); labels and optional attribution remain independent. Explicit on retains unsupported/null handling, closed-state and ownership guards, approved retry repair, canonical GitHub.com/ASCII run validation, and authenticated run-scoped attribution. Follow-up fixes bind attribution calls to the provider host, skip unknown or GHES targets, clarify silent malformed-context behavior, and cover local claims, failed labels, repository mismatches, malformed status responses, null marker authors, every attribution host flag, malformed comment pages/entries, and invalid issue references confined to optional attribution. Focused fake CLI passes 497 assertions; affected and full suites passed through `cached-suite.sh`. The GET-to-PATCH status race, concurrent same-run comment race, and Actions `GITHUB_TOKEN` `/user` limitation remain documented. No real issue was mutated; the independent review left one advisory fixture-helper refactor unchanged.
+
+## Session Summary — [2026-12-03] [99bd798..608efe7]
+- Completed: GitHub claim status synchronization, retry/partial-failure handling and Actions run comments; focused fake-CLI regression (269 assertions).
+- Pending: independent coordinator review, full suite and upstream PR checks.
+- Carry-forward: native issue status is a public preview and is verified from the API response.
+
+## Session Summary — [2026-12-03] [e005ac4..71f45a1]
+- Completed: addressed Claude Opus 5.5 and Sol 6.2 review findings; fake-CLI regression (296 assertions), Python compilation, slice validation/readiness and diff check passed.
+- Pending: independent re-review and explicit review clearance; quality receipt, classification, full suite, E2E evidence and PR remain gated on clearance.
+- Carry-forward: GitHub's REST API does not support conditional headers on PATCH; the fresh GET narrows, but cannot eliminate, a concurrent close/status-change race.
+
+## Session Summary — [2026-12-03] GitHub claim status opt-in revision
+- Completed: repository opt-in switch, separate optional attribution, docs/spec updates and fake-CLI proof (303 assertions); Python compilation and diff check passed.
+- Pending: coordinator review clearance before quality receipt, classification, full suite, E2E evidence and PR.
+- Carry-forward: no conditional PATCH guard exists; the fresh GET narrows but cannot eliminate the concurrent state-change race.
+
+## Session Summary — [2026-12-03] [1ba6a9c..73e7bd6]
+- Completed: fixed receipt review findings on canonical run URLs, ASCII IDs, closed-state attribution, failed status-GET coverage and run-scoped dedupe coverage; documented the concurrent comment race.
+- Pending: nonce-bound receipt review, full suite, PR classification, push, PR checks and review resolution.
+- Carry-forward: native GitHub behavior is covered through the real CLI and fake `gh`; genuine issue mutation is forbidden for tests.
+
+## Session Summary — [2026-12-03] GitHub claim status host-binding follow-up
+- Completed: bound optional attribution to the verified issue host, added GHES/local/failed-label/repository-mismatch CLI regressions, clarified warning behavior, and raised the plugin payload version to 1.8.38.
+- Verification: focused fake-CLI suite 335 passed; full suite 110 files / 10,083 assertions passed with one existing skip.
+- Pending: fresh nonce-bound receipt review before PR; no genuine GitHub issue changed.
+
+## Session Summary — [2026-12-03] GitHub claim status malformed-response follow-up
+- Completed: malformed issue/status API data and unverifiable matching-comment authors now follow the existing partial-success or warning-skip paths; provider-origin validation has one owner and fake-gh enforces explicit host binding on each attribution endpoint.
+- Verification: focused fake-CLI suite 347 passed; full suite 110 files / 10,095 assertions passed with one skip.
+- Pending: fresh nonce-bound receipt review before PR; no genuine GitHub issue changed.
+
+## Session Summary — [2026-12-03] GitHub claim status comment-page boundary follow-up
+- Completed: paged GitHub responses now reject non-array pages and non-object entries; claim attribution skips malformed comment JSON/pages/entries with a warning while keeping label/status results. The malformed label-vocabulary fixture path also fails closed, and the failed-label regression proves the label POST was reached before follow-ups are checked.
+- Verification: focused fake-CLI suite 386 passed; full suite 110 files / 10,134 assertions passed with one skip.
+- Pending: fresh nonce-bound receipt review before PR; no genuine GitHub issue changed.
+
+## Session Summary — [2026-12-04] [99bd798..94e8c4c]
+- Completed: full-scope GitHub claim status and attribution work, including warning-and-skip handling for invalid issue references confined to optional attribution.
+- Verification: focused fake-CLI suites passed (497 selector, 54 provider, 48 GitHub regression assertions); affected and full suites passed; quality receipt GO at `3b98486d`.
+- Pending: PR checks and independent review follow-up; coordinator merge.
+- Carry-forward: native status writes and same-run attribution can race; the Actions `GITHUB_TOKEN` may not authorize `GET /user`.
+- [ ] Wrap-up coverage gap for github-issue-active 4bb31ab..94e8c4c <!-- task-id: wrap-up-debt.joaovsales-github-issue-active-4bb31ab-94e8c4c --> — The push of Joaovsales/github-issue-active from 4bb31ab to 94e8c4c carried 16 code commits without a matching Session S… ([#519](https://github.com/Joaovsales/jplugin-agentic-development/issues/519))

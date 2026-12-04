@@ -186,6 +186,8 @@ class Config:
     #: present. Disjoint selectors stop two *different* routines claiming one
     #: issue; only this stops two runs of the same routine overlapping.
     claim_label: str = DEFAULT_CLAIM_LABEL
+    #: Opt-in projection of a successful GitHub claim to native issue status.
+    mirror_claim_status: bool = False
     #: Human-owned investigation hold, removed only by explicit re-triage.
     escalation_label: str = DEFAULT_ESCALATION_LABEL
     #: Provider label names in first-match-wins order, and the routine each is
@@ -422,6 +424,7 @@ def load_config(
         offline_reads=(tracker.get("offline_reads") or "degrade").strip().lower(),
         migration_policy=(tracker.get("migration_policy") or "manual").strip(),
         claim_label=_claim_label(routines.get("claim_label")),
+        mirror_claim_status=_as_bool(routines.get("mirror_claim_status"), False),
         escalation_label=_escalation_label(routines.get("escalation_label")),
         kind_precedence=_label_list(routines.get("kind_precedence")) or DEFAULT_KIND_PRECEDENCE,
         routine_skills=declared_skills if declared_skills is not None else shipped_chains,

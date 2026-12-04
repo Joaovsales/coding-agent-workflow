@@ -158,6 +158,14 @@ class TrackerProvider(abc.ABC):
         if detail not in self.limitations:
             self.limitations.append(detail)
 
+    def claim_issue_is_closed(self, task: Task) -> bool:
+        """Whether this provider's native state blocks a claim.
+
+        Providers without a native closed/open distinction preserve their
+        existing claim behavior; logical registry statuses are not native state.
+        """
+        return False
+
     # -- discovery -----------------------------------------------------------
     @abc.abstractmethod
     def discover(self) -> ProviderStatus:

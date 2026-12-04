@@ -75,6 +75,7 @@ LIST_LIMIT = 500
 #: Same reasoning for the label vocabulary. It backs a pass/fail gate now, so a
 #: silently truncated read would report existing labels as missing.
 LABEL_LIST_LIMIT = 1000
+GITHUB_API_VERSION = "2026-03-10"
 #: GitHub issue references are numbers. Enforced before a reference reaches argv,
 #: so a crafted index row cannot smuggle a second flag into a `gh` invocation.
 REF_RE = re.compile(r"^[0-9]+$")
@@ -334,6 +335,126 @@ class GitHubProvider(TrackerProvider):
             return
         self._add_issue_labels(self._number(task.external), additions)
 
+    def claim_issue_is_closed(self, task: Task) -> bool:
+        """Interpret the GitHub adapter's validated native issue state."""
+        return task.extra.get("github_issue_state") == "closed"
+
+    def sync_claim_status(self, task: Task) -> Tuple[str, bool]:
+        """Return status outcome and whether the fresh issue read found it closed."""
+        if task.external is None:
+            raise ProviderError(f"github: cannot update status for {task.id} — no issue reference")
+        number = self._number(task.external)
+        version_header = f"X-GitHub-Api-Version: {GITHUB_API_VERSION}"
+        current = self._json([
+            "gh", "api", "--header", version_header, self._path("issues", number)
+        ])
+        if not isinstance(current, dict):
+            raise ProviderError("github: malformed issue response during native status read")
+        state = current.get("state")
+        if not isinstance(state, str) or state.casefold() not in {"open", "closed"}:
+            raise ProviderError("github: malformed issue state during native status read")
+        state = state.casefold()
+        if state != "open":
+            return "native status skipped (issue is not open)", state == "closed"
+
+        status = _native_status_name(
+            current, "github: malformed native issue status response"
+        )
+        if status.casefold() == "in progress":
+            result = "status already In progress"
+        elif not status or status.casefold() in {"backlog", "todo"}:
+            self.gate.authorize(f"set In progress status on issue #{number}", self.name)
+            # GitHub documents conditional headers for safe reads, not PATCH. This
+            # fresh state/status read narrows but cannot eliminate a concurrent
+            # transition before the write.
+            response = self._write(
+                "PATCH", self._path("issues", number), {"status": "In progress"},
+                headers=(version_header,),
+            )
+            if not isinstance(response, dict):
+                raise ProviderError("github: malformed native status update response")
+            confirmed = _native_status_name(
+                response, "github: malformed native status update response"
+            )
+            if not confirmed:
+                result = "status skipped (GitHub issue statuses unavailable for this repository)"
+            elif confirmed.casefold() == "in progress":
+                result = "status set to In progress"
+            else:
+                result = f"status left at {confirmed} after concurrent or unsupported update"
+        else:
+            result = f"status preserved ({status})"
+
+        return result, False
+
+    def add_claim_attribution(self, task: Task, run_url: str) -> str:
+        """Add one authenticated, run-scoped Actions link without reading issue status."""
+        if task.external is None:
+            return "attribution skipped (issue reference unavailable)"
+        try:
+            number = self._number(task.external)
+        except ProviderError as exc:
+            return f"attribution skipped (issue reference could not be verified: {_unprefixed(exc)})"
+        if not isinstance(task.external.url, str):
+            return "attribution skipped (provider host or repository could not be verified)"
+        try:
+            target = urllib.parse.urlsplit(task.external.url)
+            run = urllib.parse.urlsplit(run_url)
+        except ValueError:
+            return "attribution skipped (provider host or repository could not be verified)"
+        expected_issue_path = f"/{self._repo()}/issues/{number}".casefold()
+        expected_run_path = f"/{self._repo()}/actions/runs/".casefold()
+        if (target.scheme != "https" or target.netloc.casefold() != "github.com"
+                or target.path.rstrip("/").casefold() != expected_issue_path
+                or run.scheme != "https" or run.netloc.casefold() != "github.com"
+                or run.query or run.fragment
+                or not re.fullmatch(re.escape(expected_run_path) + r"[0-9]+", run.path.casefold())):
+            return "attribution skipped (provider host or repository could not be verified)"
+        hostname = "github.com"
+        try:
+            comments, complete = self._paged(
+                f"issues/{number}/comments", 300, hostname=hostname, reject_blank=True
+            )
+        except ProviderError as exc:
+            return f"attribution skipped (comment history unavailable: {_unprefixed(exc)})"
+        if not complete:
+            return "attribution skipped (comment history exceeds safe lookup limit)"
+        if not all(isinstance(entry.get("body"), str) for entry in comments):
+            return "attribution skipped (comment body could not be verified)"
+        run_id = run.path.rsplit("/", 1)[-1]
+        marker = f"<!-- task-registry:claim run={run_id} -->"
+        run_url_line = f"Claimed via GitHub Actions: {run_url}"
+        expected_body = f"{marker}\n{run_url_line}"
+        matching_comments = [
+            entry for entry in comments
+            if marker in entry["body"].splitlines()
+            and run_url_line in entry["body"].splitlines()
+        ]
+        try:
+            identity = self._json(["gh", "api", "--hostname", hostname, "user"])
+        except ProviderError as exc:
+            return f"attribution skipped (authenticated author unavailable: {_unprefixed(exc)})"
+        login = identity.get("login") if isinstance(identity, dict) else None
+        if not isinstance(login, str) or not login:
+            return "attribution skipped (authenticated author unavailable)"
+        for entry in matching_comments:
+            author = entry.get("user")
+            if not isinstance(author, dict):
+                return "attribution skipped (comment authorship could not be verified)"
+            author_login = author.get("login")
+            if not isinstance(author_login, str) or not author_login:
+                return "attribution skipped (comment authorship could not be verified)"
+            if author_login.casefold() == login.casefold():
+                return "run comment already present from authenticated user"
+        try:
+            self.gate.authorize(f"comment on issue #{number} for claim", self.name)
+            self._write("POST", self._path("issues", number, "comments"), {
+                "body": expected_body
+            }, hostname=hostname)
+        except ProviderError as exc:
+            return f"attribution failed ({_unprefixed(exc)})"
+        return "comment added"
+
     def close_task(self, task: Task, resolution: str = "done") -> Task:
         if task.external is None:
             raise ProviderError(f"github: cannot close {task.id} — it has no issue reference")
@@ -372,7 +493,7 @@ class GitHubProvider(TrackerProvider):
         number = str(issue.get("number", ""))
         ref = ExternalRef("github", number, issue.get("html_url", ""))
         self._note_block_state(number, issue.get("body") or "")
-        extra: Dict[str, str] = {}
+        extra: Dict[str, str] = {"github_issue_state": state}
         if issue.get("state_reason"):
             extra["state_reason"] = issue["state_reason"]
         return task_from_metadata(
@@ -536,6 +657,8 @@ class GitHubProvider(TrackerProvider):
                 f"github: label listing hit its {LABEL_LIST_LIMIT}-label cap, so the "
                 "vocabulary is partial and the selector check would be wrong"
             )
+        if any(not isinstance(entry.get("name"), str) for entry in payload):
+            raise ProviderError("github: label listing contained a malformed label entry")
         self._known_labels = tuple(entry["name"] for entry in payload)
         return self._known_labels
 
@@ -567,7 +690,10 @@ class GitHubProvider(TrackerProvider):
         """A REST path under this repository: `repos/<owner>/<name>/<parts...>`."""
         return "/".join(["repos", self._repo(), *parts])
 
-    def _paged(self, route: str, cap: int, *params: str) -> Tuple[List[Dict], bool]:
+    def _paged(
+        self, route: str, cap: int, *params: str, hostname: Optional[str] = None,
+        reject_blank: bool = False,
+    ) -> Tuple[List[Dict], bool]:
         """A REST list read `PAGE_SIZE` at a time, and whether it was complete.
 
         Paging stops at the first short page or at `cap` entries. Reaching the
@@ -577,17 +703,32 @@ class GitHubProvider(TrackerProvider):
         entries: List[Dict] = []
         for page in range(1, cap // PAGE_SIZE + 1):
             query = "&".join([*params, f"per_page={PAGE_SIZE}", f"page={page}"])
-            batch = self._json(["gh", "api", self._path(f"{route}?{query}")])
+            command = ["gh", "api"]
+            if hostname:
+                command.extend(("--hostname", hostname))
+            command.append(self._path(f"{route}?{query}"))
+            batch = self._json(command, reject_blank=True) if reject_blank else self._json(command)
+            if not isinstance(batch, list):
+                raise ProviderError(f"github: {route} page {page} did not return a JSON array")
+            if any(not isinstance(entry, dict) for entry in batch):
+                raise ProviderError(f"github: {route} page {page} contained a non-object entry")
             entries.extend(batch)
             if len(batch) < PAGE_SIZE:
                 return entries, True
         return entries, False
 
-    def _write(self, method: str, path: str, payload: Dict):
+    def _write(
+        self, method: str, path: str, payload: Dict, headers: Sequence[str] = (),
+        hostname: Optional[str] = None,
+    ):
         """One REST write. The JSON payload travels on stdin through `--input -`,
         never as `-f` fields: argv is capped near 32K on Windows and issue
         bodies reach 64K, and `labels` is a list."""
         command = ["gh", "api", "--method", method, path, "--input", "-"]
+        if hostname:
+            command.extend(("--hostname", hostname))
+        for header in headers:
+            command.extend(("--header", header))
         return self._json(command, input=json.dumps(payload))
 
     def _add_issue_labels(self, number: str, labels: Sequence[str]) -> None:
@@ -640,9 +781,11 @@ class GitHubProvider(TrackerProvider):
             )
         return completed.returncode, output
 
-    def _json(self, command: Sequence[str], input: Optional[str] = None):
+    def _json(self, command: Sequence[str], input: Optional[str] = None, reject_blank: bool = False):
         _, output = self._run(command, input=input)
         payload = output[output.find("[") :] if output.lstrip().startswith("[") else output
+        if reject_blank and not payload.strip():
+            raise ProviderError("github: gh returned blank JSON output")
         try:
             return json.loads(payload.strip() or "[]")
         except json.JSONDecodeError as exc:
@@ -650,6 +793,19 @@ class GitHubProvider(TrackerProvider):
                 f"github: could not parse gh JSON output — {exc}; got: "
                 f"{self.redact(output.strip()[:200])}"
             ) from exc
+
+
+def _native_status_name(issue: Dict, error: str) -> str:
+    """Decode an optional native status, rejecting malformed present values."""
+    status = issue.get("status")
+    if status is None:
+        return ""
+    if not isinstance(status, dict):
+        raise ProviderError(error)
+    name = status.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ProviderError(error)
+    return name.strip()
 
 
 def closing_references_in(body: str) -> List[Tuple[str, str]]:
